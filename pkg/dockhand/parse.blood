@@ -1,0 +1,375 @@
+/// Turning Dockhand's JSON into this package's types.
+namespace dockhand
+
+/// The first of `keys` that holds a non-empty string or a number, as text.
+priv fn text_of(c: std.json.Cursor, keys: [str]) -> str {
+    for k in keys {
+        let found: Option<std.json.Cursor> = c.opt_field(k) catch { _ => .None }
+        if found is .Some(v) {
+            let kind = (try v.kind()).ok() ?? std.json.Kind.Null
+            if kind is .Str {
+                let s = (try v.as_str()).ok() ?? ""
+                if !s.trim().is_empty() { return s.trim() }
+            }
+            if kind is .Number {
+                let raw = v.raw() catch { _ => return "" }
+                return std.text.from_utf8_lossy(raw)
+            }
+        }
+    }
+    ""
+}
+
+priv fn number_of(c: std.json.Cursor, key: str) -> Option<u64> { (try c.opt_u64(key)).ok() ?? .None }
+priv fn is_array(c: std.json.Cursor) -> bool { ((try c.kind()).ok() ?? std.json.Kind.Null) is .Array }
+priv fn is_object(c: std.json.Cursor) -> bool { ((try c.kind()).ok() ?? std.json.Kind.Null) is .Object }
+
+/// The raw JSON of member `key`, or "" when it is missing or null.
+priv fn child(json: str, key: str) -> str {
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes)
+    let found: Option<std.json.Cursor> = c.opt_field(key) catch { _ => .None }
+    if found is .Some(v) {
+        let raw = v.raw() catch { _ => return "" }
+        return std.text.from_utf8_lossy(raw)
+    }
+    ""
+}
+
+/// Member `key` as text, or "".
+priv fn text_at(json: str, key: str) -> str {
+    let bytes = std.bytes.of_str(json)
+    text_of(std.json.Cursor.new(bytes), [key.clone()])
+}
+
+/// The members of an object as names and raw JSON.
+priv fn members(json: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes)
+    if !is_object(c) { return out }
+    loop {
+        let next = c.next_field() catch { _ => break }
+        let .Some(f) = next else { break }
+        let raw = f.value.raw() catch { _ => break }
+        // The key is still escaped: read it as the JSON string it is.
+        let quoted = "\"${std.text.from_utf8_lossy(f.key_raw)}\""
+        let key = std.json.decode<str>(quoted) catch { _ => break }
+        out.push((key, std.text.from_utf8_lossy(raw)))
+    }
+    out
+}
+
+/// The elements of an array as raw JSON.
+priv fn elements(json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes)
+    if !is_array(c) { return out }
+    loop {
+        let next = c.next_elem() catch { _ => break }
+        let .Some(e) = next else { break }
+        let raw = e.raw() catch { _ => break }
+        out.push(std.text.from_utf8_lossy(raw))
+    }
+    out
+}
+
+/// The JSON of each object in the list: the body itself, or a list under one of `keys`.
+priv fn rows(body: str, what: str, keys: [str]) -> Vec<str> fails { Error } {
+    let bytes = std.bytes.of_str(body)
+    let top = std.json.Cursor.new(bytes)
+    let list = std.text.from_utf8_lossy(bytes)
+    if !is_array(top) {
+        let hit = false
+        for k in keys {
+            let found: Option<std.json.Cursor> = top.opt_field(k) catch { _ => .None }
+            if found is .Some(v) {
+                if !hit && is_array(v) {
+                    list = std.text.from_utf8_lossy(v.raw() catch { _ => fail Error.BadReply { what: what.clone() } })
+                    hit = true
+                }
+            }
+        }
+        if !hit { fail Error.BadReply { what: what.clone() } }
+    }
+    let list_bytes = std.bytes.of_str(list)
+    let c = std.json.Cursor.new(list_bytes)
+    let out: Vec<str> = []
+    loop {
+        let next = c.next_elem() catch { _ => fail Error.BadReply { what: what.clone() } }
+        let .Some(e) = next else { break }
+        if is_object(e) { out.push(std.text.from_utf8_lossy(e.raw() catch { _ => fail Error.BadReply { what: what.clone() } })) }
+    }
+    out
+}
+
+pub fn parse_environments(body: str) -> Vec<Environment> fails { Error } {
+    let out: Vec<Environment> = []
+    for row in rows(body, "environments", ["environments", "data"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let id = text_of(c, ["id"])
+        let name = text_of(c, ["name"])
+        if !id.is_empty() { out.push(Environment { name: if name.is_empty() { id.clone() } else { name }, id }) }
+    }
+    out
+}
+
+pub fn parse_containers(body: str) -> Vec<Container> fails { Error } {
+    let out: Vec<Container> = []
+    for row in rows(body, "containers", ["containers", "data"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let id = text_of(c, ["id", "Id"])
+        let name = text_of(c, ["name", "Name"])
+        if name.starts_with("/") { name = std.text.from_utf8_lossy(name[1..name.len()]) }
+        if !id.is_empty() {
+            out.push(Container {
+                name: if name.is_empty() { id.clone() } else { name },
+                id,
+                image: text_of(c, ["image", "Image"]),
+                state: std.text.ascii_lower_str(text_of(c, ["state"])),
+                status: text_of(c, ["status", "Status"]),
+            })
+        }
+    }
+    out.sort_by({ (a: Container, b: Container) -> Ordering => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)) })
+    out
+}
+
+/// Rows that say `"hasImageUpdate": false` are pinned images or version hints, not updates, unless a
+/// waiting time says that the update is only held back.
+pub fn parse_updates(body: str) -> Vec<Update> fails { Error } {
+    let out: Vec<Update> = []
+    for row in rows(body, "updates", ["pendingUpdates", "updates", "data"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let real = ((try c.opt_bool("hasImageUpdate")).ok() ?? .None) ?? true
+        let wait_hours = number_of(c, "releaseAgeRemainingHours") ?? 0
+        let id = text_of(c, ["containerId", "id"])
+        let name = text_of(c, ["containerName", "name"])
+        if (real || wait_hours > 0) && !id.is_empty() {
+            out.push(Update { name: if name.is_empty() { id.clone() } else { name }, id, image: text_of(c, ["currentImage", "imageName", "image"]), wait_hours })
+        }
+    }
+    out
+}
+
+pub fn parse_stacks(body: str) -> Vec<Stack> fails { Error } {
+    let out: Vec<Stack> = []
+    for row in rows(body, "stacks", ["stacks", "data"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let name = text_of(c, ["name"])
+        // containerDetails has one object per container; containers has only their ids.
+        let inside = (try parse_containers(child(row, "containerDetails"))).ok() ?? []
+        let running: u64 = 0
+        for d in inside { if d.state == "running" { running = running + 1 } }
+        if !name.is_empty() {
+            out.push(Stack {
+                name,
+                status: std.text.ascii_lower_str(text_of(c, ["status"])),
+                running: number_of(c, "runningCount") ?? running,
+                total: number_of(c, "containerCount") ?? inside.len(),
+                containers: inside,
+            })
+        }
+    }
+    out.sort_by({ (a: Stack, b: Stack) -> Ordering => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)) })
+    out
+}
+
+/// Logs come as `{"logs": "..."}` or as plain text.
+pub fn parse_logs(body: str) -> str {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    if is_object(c) {
+        let found = (try c.opt_str("logs")).ok() ?? .None
+        if found is .Some(s) { return strip_ansi(s) }
+        return ""
+    }
+    if ((try c.kind()).ok() ?? std.json.Kind.Null) is .Str { return strip_ansi((try c.as_str()).ok() ?? "") }
+    strip_ansi(body)
+}
+
+/// Drops terminal colour and cursor codes (`ESC [ ... letter`) and carriage returns.
+pub fn strip_ansi(s: str) -> str {
+    let src = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let b = src[i]
+        if b == 27u8 && i + 1 < n && src[i + 1] == 91u8 {
+            let j = i + 2
+            while j < n && (src[j] < 64u8 || src[j] > 126u8) { j = j + 1 }
+            continue(j + 1)
+        }
+        if b != 27u8 && b != 13u8 { out.push_byte(b) }
+        continue(i + 1)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn message_in(body: str) -> str {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    if !is_object(c) { return "" }
+    let m = text_of(c, ["error", "message", "detail", "details", "output"])
+    std.text.from_utf8_lossy(m[0..m.floor_char_boundary(std.num.min(m.len(), 300))])
+}
+
+priv fn reports_failure(body: str) -> bool {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    if !is_object(c) { return false }
+    !(((try c.opt_bool("success")).ok() ?? .None) ?? true)
+}
+
+pub fn parse_stats(body: str) -> Vec<Stat> fails { Error } {
+    let out: Vec<Stat> = []
+    for row in rows(body, "stats", ["stats", "data"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let cpu: f64 = c.f64_or("cpuPercent", 0.0) catch { _ => 0.0 }
+        out.push(Stat { name: text_of(c, ["name"]), stack: text_of(c, ["stack"]), cpu, memory: number_of(c, "memoryUsage") ?? 0, limit: number_of(c, "memoryLimit") ?? 0 })
+    }
+    out
+}
+
+pub fn parse_file(body: str) -> FileText fails { Error } {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    let found: Option<str> = c.opt_str("content") catch { _ => fail Error.BadReply { what: "file" } }
+    let why = text_of(c, ["error"])
+    if found is .None && (!why.is_empty() || reports_failure(body)) { fail Error.Refused { status: 200, message: why } }
+    // A stack without an env file has no content.
+    FileText { content: found ?? "", hash: text_of(c, ["hash"]) }
+}
+
+pub fn parse_findings(body: str) -> Vec<Finding> fails { Error } {
+    let out: Vec<Finding> = []
+    for row in rows(body, "compose check", ["findings"])? {
+        let b = std.bytes.of_str(row)
+        let c = std.json.Cursor.new(b)
+        let hint = text_of(c, ["hint"])
+        let message = text_of(c, ["message"])
+        out.push(Finding { severity: text_of(c, ["severity"]), message: if hint.is_empty() { message } else { "$message $hint" }, line: number_of(c, "line") ?? 0 })
+    }
+    out
+}
+
+pub fn parse_tags(body: str) -> Vec<Tag> fails { Error } {
+    [Tag { id: text_at(row, "id"), name: text_at(row, "name") } for row in rows(body, "tags", ["tags"])?]
+}
+
+pub fn parse_stack_tags(body: str) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for m in members(body) { out.push((m.0.clone(), [i.trim() for i in elements(m.1)])) }
+    out
+}
+
+pub fn parse_delete_preview(body: str) -> DeletePreview {
+    let dir = text_at(body, "stackDir")
+    DeletePreview {
+        dir: if dir.is_empty() { text_at(body, "gitDir") } else { dir },
+        volumes: strings(child(body, "namedVolumes")),
+        can_delete_files: child(body, "canDeleteFiles") == "true",
+    }
+}
+
+priv fn strings(json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in elements(json) {
+        let s = (try std.json.decode<str>(e)).ok() ?? ""
+        if !s.is_empty() { out.push(s) }
+    }
+    out
+}
+
+pub fn parse_deploys(body: str) -> Vec<Deploy> fails { Error } {
+    [Deploy { id: text_at(r, "id"), status: text_at(r, "status"), at: text_at(r, "triggeredAt"), by: text_at(r, "triggeredBy"), error: text_at(r, "errorMessage") }
+        for r in rows(body, "deploys", ["runs"])?]
+}
+
+pub fn parse_found(body: str) -> Vec<Found> fails { Error } {
+    let out: Vec<Found> = []
+    for r in rows(body, "scan", ["discovered"])? {
+        let path = text_at(r, "composePath")
+        if !path.is_empty() { out.push(Found { name: text_at(r, "name"), path }) }
+    }
+    out
+}
+
+/// Directories first, then by name.
+pub fn parse_entries(body: str) -> Vec<Entry> fails { Error } {
+    let out: Vec<Entry> = []
+    for r in rows(body, "files", ["entries", "files", "data"])? {
+        let name = text_at(r, "name")
+        let kind = std.text.ascii_lower_str(text_at(r, "type"))
+        let is_dir = kind == "directory" || kind == "dir" || kind == "d" || child(r, "isDirectory") == "true"
+        if !name.is_empty() && name != "." && name != ".." { out.push(Entry { name, is_dir, size: text_at(r, "size") }) }
+    }
+    out.sort_by({ (a: Entry, b: Entry) -> Ordering =>
+        if a.is_dir != b.is_dir { if a.is_dir { Ordering.Less } else { Ordering.Greater } } else { a.name.cmp(b.name) }
+    })
+    out
+}
+
+/// Ports as "8080 to 80/tcp", networks as "name 172.20.0.2", mounts as "/host to /inside".
+pub fn parse_facts(body: str) -> Facts {
+    let host = child(body, "HostConfig")
+    let net = child(body, "NetworkSettings")
+    let ports: Vec<str> = []
+    for p in members(child(net, "Ports")) {
+        let seen: Vec<str> = []
+        for b in elements(p.1) {
+            let at = text_at(b, "HostPort")
+            let ip = text_at(b, "HostIp")
+            let from = if ip.is_empty() || ip == "0.0.0.0" || ip == "::" { at } else { "$ip:$at" }
+            if !seen.contains(from) {
+                ports.push("$from to ${p.0}")
+                seen.push(from)
+            }
+        }
+    }
+    let networks: Vec<str> = []
+    for n in members(child(net, "Networks")) { networks.push("${n.0} ${text_at(n.1, "IPAddress")}".trim()) }
+    let mounts: Vec<str> = []
+    for m in elements(child(body, "Mounts")) {
+        let ro = if child(m, "RW") == "false" { " (read-only)" } else { "" }
+        mounts.push("${text_at(m, "Source")} to ${text_at(m, "Destination")}$ro")
+    }
+    Facts { started: text_at(child(body, "State"), "StartedAt"), restart: text_at(child(host, "RestartPolicy"), "Name"), ports, networks, mounts }
+}
+
+pub fn parse_run(body: str) -> RunResult fails { Error } {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    let code = c.opt_i64("exitCode") catch { _ => fail Error.BadReply { what: "command" } }
+    let .Some(exit_code) = code else { fail Error.BadReply { what: "command" } }
+    let out: str = c.str_or("stdout", "") catch { _ => "" }
+    let err: str = c.str_or("stderr", "") catch { _ => "" }
+    RunResult { stdout: out, stderr: err, exit_code }
+}
+
+/// The first row of list `key` with an error, as "name: error".
+priv fn first_error(body: str, key: str) -> str {
+    for r in elements(child(body, key)) {
+        let e = text_at(r, "error")
+        let name = text_at(r, "containerName")
+        if !e.is_empty() { return "${if name.is_empty() { text_at(r, "name") } else { name }}: $e" }
+    }
+    ""
+}
+
+priv fn failed_updates(body: str) -> str {
+    for r in elements(child(body, "results")) {
+        if child(r, "success") == "false" {
+            let why = first_error(body, "results")
+            return if why.is_empty() { "${text_at(r, "containerName")} was not updated." } else { why }
+        }
+    }
+    ""
+}

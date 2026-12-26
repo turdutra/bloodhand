@@ -1,0 +1,389 @@
+/// A client for Dockhand's REST API (https://dockhand.pro/manual, "API reference").
+/// Reading is tolerant: missing and null fields get defaults, because replies vary by version.
+namespace dockhand
+
+/// `base_url` has no trailing slash. An empty `token` is for a Dockhand without login.
+pub struct Config {
+    pub base_url: str
+    pub token: str = ""
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    /// No usable answer: Dockhand is down, unreachable or too slow.
+    Unreachable,
+    /// Dockhand answered with an error. `message` is its own explanation.
+    Refused { status: u16, message: str },
+    /// A reply over the size limit.
+    TooLong,
+    /// A reply this client does not understand.
+    BadReply { what: str },
+}
+
+pub fn Error.describe(e: Error) -> str {
+    match e {
+        .Unreachable => "Dockhand did not answer.",
+        .Refused { status, message } => if status == 401 { "Dockhand refused the API token." }
+            else if message.is_empty() { "Dockhand answered HTTP $status." } else { message.clone() },
+        .TooLong => "Dockhand's reply was too long to show here.",
+        .BadReply { what } => "Dockhand's reply was not understood ($what).",
+    }
+}
+
+@derive(Eq, Show)
+pub struct Environment { pub id: str, pub name: str }
+
+@derive(Eq, Show)
+pub struct Container {
+    pub id: str
+    pub name: str
+    pub image: str
+    /// Lowercase Docker state: running, exited, paused, restarting, ...
+    pub state: str
+    /// Docker's text, such as "Up 2 hours (healthy)".
+    pub status: str
+}
+
+/// An image update. While `wait_hours` is above 0 Dockhand holds it back because the image is too new.
+@derive(Eq, Show)
+pub struct Update { pub id: str, pub name: str, pub image: str, pub wait_hours: u64 = 0 }
+
+@derive(Eq, Show)
+pub struct Stack {
+    pub name: str
+    /// Lowercase: running, partial, stopped, ...
+    pub status: str
+    pub running: u64
+    pub total: u64
+    pub containers: Vec<Container> = []
+}
+
+/// One reading of a running container. `stack` is "" when it belongs to none.
+@derive(Show, std.Json)
+pub struct Stat { pub name: str, pub stack: str, pub cpu: f64, pub memory: u64, pub limit: u64 }
+
+/// A stack's file. Send `hash` back when saving, so a change made elsewhere is not overwritten;
+/// it is "" on versions of Dockhand without it.
+@derive(Eq, Show)
+pub struct FileText { pub content: str, pub hash: str = "" }
+
+@derive(Eq, Show, std.Json)
+pub struct Finding { pub severity: str, pub message: str, pub line: u64 }
+
+@derive(Eq, Show)
+pub struct Tag { pub id: str, pub name: str }
+
+/// What deleting a stack with its files or volumes would remove.
+@derive(Eq, Show)
+pub struct DeletePreview { pub dir: str, pub volumes: Vec<str>, pub can_delete_files: bool }
+
+@derive(Eq, Show)
+pub struct Deploy { pub id: str, pub status: str, pub at: str, pub by: str, pub error: str }
+
+@derive(Eq, Show)
+pub struct Found { pub name: str, pub path: str }
+
+@derive(Eq, Show)
+pub struct Entry { pub name: str, pub is_dir: bool, pub size: str }
+
+/// The useful parts of `docker inspect`.
+@derive(Eq, Show)
+pub struct Facts { pub started: str, pub restart: str, pub ports: Vec<str>, pub networks: Vec<str>, pub mounts: Vec<str> }
+
+@derive(Eq, Show, std.Json)
+pub struct RunResult { pub stdout: str, pub stderr: str, pub exit_code: i64 }
+
+/// The only things `container_action` can do.
+@derive(Copy, Eq, Show)
+pub enum ContainerAction { Start, Stop, Restart, Pause, Unpause }
+
+@derive(Copy, Eq, Show)
+pub enum StackAction { Start, Stop, Restart }
+
+pub fn ContainerAction.verb(a: ContainerAction) -> str {
+    match a { .Start => "start", .Stop => "stop", .Restart => "restart", .Pause => "pause", .Unpause => "unpause" }
+}
+
+pub fn ContainerAction.parse(s: str) -> Option<ContainerAction> {
+    for a in [ContainerAction.Start, ContainerAction.Stop, ContainerAction.Restart, ContainerAction.Pause, ContainerAction.Unpause] {
+        if a.verb() == s { return .Some(a) }
+    }
+    .None
+}
+
+pub fn StackAction.verb(a: StackAction) -> str {
+    match a { .Start => "start", .Stop => "stop", .Restart => "restart" }
+}
+
+pub fn StackAction.parse(s: str) -> Option<StackAction> {
+    for a in [StackAction.Start, StackAction.Stop, StackAction.Restart] { if a.verb() == s { return .Some(a) } }
+    .None
+}
+
+// ---- requests ----
+
+priv const QUICK_MS: u64 = 20_000
+/// Stopping waits for the container's grace period.
+priv const ACTION_MS: u64 = 120_000
+/// Pulling images can take minutes.
+priv const LONG_MS: u64 = 900_000
+/// One reply takes about four times this in memory while it is read and shown. A container chooses how long its log lines are.
+priv const MAX_REPLY: u64 = 8_000_000
+
+/// One path or query component, escaped.
+priv fn esc(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+/// A name or id as one path segment. `.` and `..` would point at another endpoint.
+priv fn segment(s: str) -> str fails { Error } {
+    if s.is_empty() || s == "." || s == ".." { fail Error.Refused { status: 400, message: "That name cannot be used." } }
+    esc(s)
+}
+
+priv fn send(c: Config, move req: http.ClientRequest, ms: u64) -> str needs { http.Client } fails { Error } {
+    let r = req.with_timeout(http.ClientTimeout { total_ms: ms, headers_ms: ms, idle_ms: ms }).with_max_response_bytes(MAX_REPLY)
+    r = r.with_header("Accept", "application/json") catch { _ => fail Error.BadReply { what: "header" } }
+    if !c.token.is_empty() {
+        r = r.with_bearer(c.token) catch { _ => fail Error.Refused { status: 401, message: "" } }
+    }
+    let resp = http.Client.execute(r) catch {
+        http.ClientError.Response { kind: http.ResponseError.BodyTooLarge { .. }, .. } => fail Error.TooLong,
+        _ => fail Error.Unreachable,
+    }
+    let body = std.text.from_utf8_lossy(resp.body)
+    if resp.status < 200 || resp.status > 299 {
+        fail Error.Refused { status: resp.status, message: message_in(body) }
+    }
+    // An unreachable host gives an empty list that says so only in a header.
+    if resp.headers.contains("X-Dockhand-Env-Error") { fail Error.Refused { status: 502, message: "Dockhand cannot reach this environment." } }
+    body
+}
+
+priv fn get(c: Config, path: str) -> str needs { http.Client } fails { Error } {
+    send(c, http.ClientRequest.get("${c.base_url}$path"), QUICK_MS)?
+}
+
+/// A request that changes something. Dockhand can answer 200 with `"success": false`.
+priv fn change(c: Config, move req: http.ClientRequest, ms: u64) -> str needs { http.Client } fails { Error } {
+    let text = send(c, move req, ms)?
+    if reports_failure(text) { fail Error.Refused { status: 200, message: message_in(text) } }
+    text
+}
+
+priv fn post(c: Config, path: str, body: str, ms: u64) needs { http.Client } fails { Error } {
+    let _ = change(c, http.ClientRequest.post("${c.base_url}$path").with_json_body(body), ms)?
+}
+
+priv fn put(c: Config, path: str, body: str) needs { http.Client } fails { Error } {
+    let _ = change(c, http.ClientRequest.put("${c.base_url}$path").with_json_body(body), QUICK_MS)?
+}
+
+pub fn environments(c: Config) -> Vec<Environment> needs { http.Client } fails { Error } {
+    parse_environments(get(c, "/api/environments")?)?
+}
+
+pub fn containers(c: Config, env: str) -> Vec<Container> needs { http.Client } fails { Error } {
+    parse_containers(get(c, "/api/containers?all=true&env=${esc(env)}")?)?
+}
+
+/// Image updates found by the last check. Does not start a check.
+pub fn pending_updates(c: Config, env: str) -> Vec<Update> needs { http.Client } fails { Error } {
+    parse_updates(get(c, "/api/containers/pending-updates?env=${esc(env)}")?)?
+}
+
+pub fn stacks(c: Config, env: str) -> Vec<Stack> needs { http.Client } fails { Error } {
+    parse_stacks(get(c, "/api/stacks?env=${esc(env)}")?)?
+}
+
+/// The last `tail` lines, without terminal colours.
+pub fn logs(c: Config, env: str, id: str, tail: u64) -> str needs { http.Client } fails { Error } {
+    parse_logs(get(c, "/api/containers/${segment(id)?}/logs?tail=$tail&env=${esc(env)}")?)
+}
+
+pub fn container_action(c: Config, env: str, id: str, a: ContainerAction) needs { http.Client } fails { Error } {
+    post(c, "/api/containers/${segment(id)?}/${a.verb()}?env=${esc(env)}", "{}", ACTION_MS)?
+}
+
+pub fn stack_action(c: Config, env: str, name: str, a: StackAction) needs { http.Client } fails { Error } {
+    post(c, "/api/stacks/${segment(name)?}/${a.verb()}?env=${esc(env)}", "{}", LONG_MS)?
+}
+
+/// Pulls newer images and brings the stack up again.
+pub fn stack_deploy(c: Config, env: str, name: str) needs { http.Client } fails { Error } {
+    post(c, "/api/stacks/${segment(name)?}/deploy?env=${esc(env)}", r#"{"pull":true,"build":false,"forceRecreate":false}"#, LONG_MS)?
+}
+
+pub fn check_updates(c: Config, env: str) needs { http.Client } fails { Error } {
+    post(c, "/api/containers/check-updates?env=${esc(env)}", "{}", LONG_MS)?
+}
+
+@derive(std.Json)
+priv struct BatchUpdate { containerIds: Vec<str> }
+
+/// Pulls the containers' images and recreates the containers, one after the other.
+pub fn update_containers(c: Config, env: str, ids: Vec<str>) needs { http.Client } fails { Error } {
+    let text = change(c, http.ClientRequest.post("${c.base_url}/api/containers/batch-update?env=${esc(env)}")
+        .with_json_body(std.json.encode(BatchUpdate { containerIds: ids.clone() })), LONG_MS)?
+    let failed = failed_updates(text)
+    if !failed.is_empty() { fail Error.Refused { status: 200, message: failed } }
+}
+
+// ---- stacks: files, tags, life cycle ----
+
+pub fn stack_file(c: Config, env: str, name: str, f: StackFile) -> FileText needs { http.Client } fails { Error } {
+    parse_file(get(c, "/api/stacks/${segment(name)?}/${f.path()}?env=${esc(env)}")?)?
+}
+
+/// Which of a stack's two files.
+@derive(Copy, Eq, Show)
+pub enum StackFile { Compose, Env }
+
+priv fn StackFile.path(f: StackFile) -> str { match f { .Compose => "compose", .Env => "env/raw" } }
+
+/// Saves without deploying. An empty env file is deleted by Dockhand.
+pub fn save_stack_file(c: Config, env: str, name: str, f: StackFile, file: FileText) needs { http.Client } fails { Error } {
+    let body = if file.hash.is_empty() { std.json.encode(Content { content: file.content.clone() }) }
+        else { std.json.encode(Checked { content: file.content.clone(), expectedHash: file.hash.clone() }) }
+    put(c, "/api/stacks/${segment(name)?}/${f.path()}?env=${esc(env)}", body)?
+}
+
+@derive(std.Json)
+priv struct Content { content: str }
+
+@derive(std.Json)
+priv struct Checked { content: str, expectedHash: str }
+
+@derive(std.Json)
+priv struct Compose { compose: str, existing: bool }
+
+/// Dockhand's own checks of a compose file. Nothing is saved.
+pub fn validate(c: Config, env: str, name: str, compose: str, existing: bool) -> Vec<Finding> needs { http.Client } fails { Error } {
+    let req = http.ClientRequest.post("${c.base_url}/api/stacks/${segment(name)?}/validate?env=${esc(env)}")
+        .with_json_body(std.json.encode(Compose { compose: compose.clone(), existing }))
+    parse_findings(send(c, req, QUICK_MS)?)?
+}
+
+@derive(std.Json)
+priv struct NewStack { name: str, compose: str, rawEnvContent: str, start: bool }
+
+/// Creates a stack without starting it.
+pub fn create_stack(c: Config, env: str, name: str, compose: str, env_file: str) needs { http.Client } fails { Error } {
+    let _ = segment(name)?
+    post(c, "/api/stacks?env=${esc(env)}", std.json.encode(NewStack { name: name.clone(), compose: compose.clone(), rawEnvContent: env_file.clone(), start: false }), ACTION_MS)?
+}
+
+/// Recreates the containers, also when nothing changed.
+pub fn stack_recreate(c: Config, env: str, name: str) needs { http.Client } fails { Error } {
+    post(c, "/api/stacks/${segment(name)?}/restart?mode=recreate&env=${esc(env)}", "{}", LONG_MS)?
+}
+
+/// Removes the containers and networks; files and volumes stay.
+pub fn stack_down(c: Config, env: str, name: str) needs { http.Client } fails { Error } {
+    post(c, "/api/stacks/${segment(name)?}/down?env=${esc(env)}", r#"{"removeVolumes":false}"#, LONG_MS)?
+}
+
+pub fn delete_preview(c: Config, env: str, name: str) -> DeletePreview needs { http.Client } fails { Error } {
+    parse_delete_preview(get(c, "/api/stacks/${segment(name)?}/delete-preview?env=${esc(env)}")?)
+}
+
+pub fn delete_stack(c: Config, env: str, name: str, volumes: bool, files: bool) needs { http.Client } fails { Error } {
+    let _ = change(c, http.ClientRequest.delete("${c.base_url}/api/stacks/${segment(name)?}?env=${esc(env)}&volumes=$volumes&files=$files"), LONG_MS)?
+}
+
+pub fn deploys(c: Config, env: str, name: str) -> Vec<Deploy> needs { http.Client } fails { Error } {
+    parse_deploys(get(c, "/api/stacks/${segment(name)?}/deploys?env=${esc(env)}")?)?
+}
+
+pub fn deploy_log(c: Config, env: str, name: str, run: str) -> str needs { http.Client } fails { Error } {
+    strip_ansi(get(c, "/api/stacks/${segment(name)?}/deploys/${segment(run)?}/log?env=${esc(env)}")?)
+}
+
+pub fn tags(c: Config) -> Vec<Tag> needs { http.Client } fails { Error } { parse_tags(get(c, "/api/tags")?)? }
+
+/// Each tagged stack with its tag ids.
+pub fn stack_tags(c: Config, env: str) -> Vec<(str, Vec<str>)> needs { http.Client } fails { Error } {
+    parse_stack_tags(get(c, "/api/stack-tags?env=${esc(env)}")?)
+}
+
+@derive(std.Json)
+priv struct TagIds { tagIds: Vec<u64> }
+
+pub fn set_stack_tags(c: Config, env: str, name: str, ids: Vec<str>) needs { http.Client } fails { Error } {
+    let nums: Vec<u64> = []
+    for i in ids { nums.push(std.num.parse_u64(i) catch { _ => fail Error.Refused { status: 400, message: "Unknown tag." } }) }
+    put(c, "/api/stacks/${segment(name)?}/tags?env=${esc(env)}", std.json.encode(TagIds { tagIds: nums }))?
+}
+
+/// Compose files in Dockhand's configured folders that it does not manage yet.
+pub fn scan(c: Config) -> Vec<Found> needs { http.Client } fails { Error } {
+    parse_found(send(c, http.ClientRequest.post("${c.base_url}/api/stacks/scan").with_json_body("{}"), ACTION_MS)?)?
+}
+
+@derive(std.Json)
+priv struct AdoptOne { name: str, composePath: str }
+
+@derive(std.Json)
+priv struct Adopt { stacks: Vec<AdoptOne>, environmentId: u64 }
+
+pub fn adopt(c: Config, env: str, f: Found) needs { http.Client } fails { Error } {
+    let id = std.num.parse_u64(env) catch { _ => fail Error.Refused { status: 400, message: "Unknown environment." } }
+    let body = std.json.encode(Adopt { stacks: [AdoptOne { name: f.name.clone(), composePath: f.path.clone() }], environmentId: id })
+    let text = change(c, http.ClientRequest.post("${c.base_url}/api/stacks/adopt").with_json_body(body), ACTION_MS)?
+    let why = first_error(text, "failed")
+    if !why.is_empty() { fail Error.Refused { status: 200, message: why } }
+}
+
+// ---- containers: details, files, commands ----
+
+/// A reading of every running container. Dockhand refreshes it at most every four seconds.
+pub fn stats(c: Config, env: str) -> Vec<Stat> needs { http.Client } fails { Error } {
+    parse_stats(get(c, "/api/containers/stats?env=${esc(env)}")?)?
+}
+
+/// The full `docker inspect` JSON. It holds the container's environment, secrets included.
+pub fn inspect(c: Config, env: str, id: str) -> str needs { http.Client } fails { Error } {
+    get(c, "/api/containers/${segment(id)?}/inspect?env=${esc(env)}")?
+}
+
+pub fn list_files(c: Config, env: str, id: str, path: str) -> Vec<Entry> needs { http.Client } fails { Error } {
+    parse_entries(get(c, "/api/containers/${segment(id)?}/files?path=${esc(path)}&env=${esc(env)}")?)?
+}
+
+/// A text file of at most 1 MB.
+pub fn read_file(c: Config, env: str, id: str, path: str) -> str needs { http.Client } fails { Error } {
+    let body = get(c, "/api/containers/${segment(id)?}/files/content?path=${esc(path)}&env=${esc(env)}")?
+    let f = parse_file(body)?
+    // An empty editor here would invite saving an empty file over a real one.
+    if child(body, "content").is_empty() { fail Error.BadReply { what: "file" } }
+    f.content
+}
+
+pub fn write_file(c: Config, env: str, id: str, path: str, content: str) needs { http.Client } fails { Error } {
+    put(c, "/api/containers/${segment(id)?}/files/content?path=${esc(path)}&env=${esc(env)}", std.json.encode(Content { content: content.clone() }))?
+}
+
+@derive(std.Json)
+priv struct NewFile { path: str, r#type: str }
+
+pub fn create_file(c: Config, env: str, id: str, path: str, is_dir: bool) needs { http.Client } fails { Error } {
+    let kind = if is_dir { "directory" } else { "file" }
+    post(c, "/api/containers/${segment(id)?}/files/create?env=${esc(env)}", std.json.encode(NewFile { path: path.clone(), r#type: kind }), QUICK_MS)?
+}
+
+/// Deletes a file, or a directory with everything in it.
+pub fn delete_file(c: Config, env: str, id: str, path: str) needs { http.Client } fails { Error } {
+    let _ = change(c, http.ClientRequest.delete("${c.base_url}/api/containers/${segment(id)?}/files/delete?path=${esc(path)}&env=${esc(env)}"), QUICK_MS)?
+}
+
+@derive(std.Json)
+priv struct Run { cmd: Vec<str> }
+
+/// Runs one command to its end, without a terminal. `cmd` is the program and its arguments.
+pub fn run(c: Config, env: str, id: str, cmd: Vec<str>) -> RunResult needs { http.Client } fails { Error } {
+    let req = http.ClientRequest.post("${c.base_url}/api/containers/${segment(id)?}/exec/run?envId=${esc(env)}")
+        .with_json_body(std.json.encode(Run { cmd: cmd.clone() }))
+    parse_run(send(c, req, ACTION_MS)?)?
+}

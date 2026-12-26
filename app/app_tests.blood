@@ -1,0 +1,89 @@
+namespace app
+
+priv fn html(move p: http.SafeHtml) -> str {
+    match http.Response.html(200, move p).body { .Text(t) => t.clone(), _ => "" }
+}
+
+priv fn one(name: str, state: str, status: str) -> dockhand.Container {
+    dockhand.Container { id: "id-$name", name: name.clone(), image: "\"><img>", state: state.clone(), status: status.clone() }
+}
+
+priv fn demo(name: str, move cs: Vec<dockhand.Container>) -> dockhand.Stack {
+    let up: u64 = 0
+    for c in cs { if c.state == "running" { up = up + 1 } }
+    dockhand.Stack { name: name.clone(), status: "", running: up, total: cs.len(), containers: cs }
+}
+
+test "values from Dockhand are escaped" {
+    let bad = "<script>x</script>"
+    let s = demo(bad, [one(bad, "running", "Up")])
+    let t = html(stack_page("1", s, [], [dockhand.Tag { id: "1", name: bad.clone() }], [], "dockhand"))
+    assert !t.contains("<script>x")
+    let c = html(container_page("1", one(bad, "running", "Up"), bad, [], dockhand.Facts { started: "", restart: bad.clone(), ports: [bad.clone()], networks: [], mounts: [] }, "dockhand"))
+    assert !c.contains("<script>x") && !c.contains("<img>")
+    let f = html(stack_file_page("1", "web", .Compose, dockhand.FileText { content: "</textarea>$bad" }))
+    assert html(file_page("1", "web", "/a.txt", "caf\u{e9}")).contains("Save</button>")
+    assert !html(file_page("1", "web", "/a.db", "x\u{fffd}")).contains("Save</button>")
+    assert !f.contains("</textarea><script>x")
+}
+
+test "a stopped container offers Start, a running one Restart and Stop" {
+    let none = dockhand.Facts { started: "", restart: "", ports: [], networks: [], mounts: [] }
+    let off = html(container_page("1", one("db", "exited", ""), "", [], none, "dockhand"))
+    assert off.contains("/do/c/db/start?env=1") && !off.contains("/do/c/db/stop")
+    let on = html(container_page("1", one("db", "running", ""), "", [], none, "dockhand"))
+    assert on.contains("/do/c/db/stop?env=1") && !on.contains("/do/c/db/start?")
+}
+
+test "state colours" {
+    assert dot_class("running", "Up 2 hours (unhealthy)") == "dot bad"
+    assert dot_class("exited", "Exited (0)") == "dot"
+    assert stack_dot(demo("a", [one("x", "running", "Up"), one("y", "exited", "")])) == "dot warn"
+    assert stack_dot(demo("a", [one("x", "running", "Up (unhealthy)")])) == "dot bad"
+    assert stack_dot(demo("a", [one("x", "running", "Up")])) == "dot on"
+}
+
+test "updates: ready and held back" {
+    let us: Vec<dockhand.Update> = [dockhand.Update { id: "id-a", name: "a", image: "" }, dockhand.Update { id: "id-b", name: "b", image: "", wait_hours: 5 }]
+    let (ready, held) = updates_in([one("a", "running", ""), one("b", "running", ""), one("c", "running", "")], us)
+    assert ready == ["a"] && held == 1
+}
+
+test "jobs: one at a time per stack, results are kept" {
+    let j = Jobs.new()
+    assert j.add("1", Work.Deploy { name: "web" }) == .Some(1)
+    assert j.add("1", Work.Stack { name: "web", action: .Stop }) is .None
+    assert j.add("2", Work.Deploy { name: "web" }) == .Some(2)
+    let first = j.take()
+    let .Some(job) = first else { assert false; return }
+    assert job.id == 1
+    j.finish(1, "no space left")
+    assert j.state(1) == .Some((Phase.Failed, "no space left"))
+    assert j.add("1", Work.Deploy { name: "web" }) == .Some(3)
+    assert j.state(9) is .None
+    assert j.add("1", Work.Update { names: ["db", "app"] }) == .Some(4)
+    assert j.add("1", Work.Container { name: "app", action: .Stop }) is .None
+}
+
+test "paths that mean the whole file system" {
+    for p in ["/", "//", "/.", "/etc/..", "etc", "", "/a/../b"] { assert !names_something(p) }
+    assert names_something("/etc") && names_something("/a..b/.c")
+}
+
+test "paths" {
+    assert parent("/etc/nginx") == "/etc"
+    assert parent("/etc") == "/"
+    assert parent("/etc/nginx/") == "/etc"
+}
+
+test "deleting Dockhand itself comes with a warning, also when only the image tells" {
+    let d = dockhand.Container { id: "a", name: "docker-ui", image: "fnsys/dockhand:latest", state: "running", status: "Up" }
+    let p = dockhand.DeletePreview { dir: "", volumes: [], can_delete_files: false }
+    assert html(delete_page("1", "tools", p, own_branch([d], "dockhand"))).contains("cannot start it again")
+}
+
+test "stopping Dockhand itself comes with a warning" {
+    let none = dockhand.Facts { started: "", restart: "", ports: [], networks: [], mounts: [] }
+    assert html(container_page("1", one("dockhand", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
+    assert !html(container_page("1", one("db", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
+}

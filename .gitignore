@@ -1,0 +1,14 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+.env*
+node_modules/
+compose.yml
+/bloodhand
+# Local working notes (not published)
+PROGRESS.md

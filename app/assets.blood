@@ -1,0 +1,231 @@
+/// The stylesheet and the script, served as files because the Content-Security-Policy forbids inline ones.
+namespace app
+
+/// The files' versions, for their addresses.
+pub const CSS_V: str = webapp.version(CSS)
+pub const JS_V: str = webapp.version(JS)
+pub const THEME_V: str = webapp.version(THEME_JS)
+
+pub const CSS: str = r##"
+:root{--blood:#900000;--bone:#f6efee;color-scheme:dark;--bg:#120d0d;--panel:#1e1616;--text:#f6efee;--muted:#b39f9c;--line:#3b2b2b;--key:#f6efee;--key-text:#1c1010;--mark:#ff8078;--on:#4cc38a;--warn:#f0b35a;--bad:#ff6b61;--bad-text:#1c0806;--plot:#d8c4c0;--screen:#0a0707;--screen-text:#e6dad8;--screen-dim:#a08e8b}
+:root[data-theme=light]{color-scheme:light;--bg:#f7f2f1;--panel:#fff;--text:#231414;--muted:#6f5b59;--line:#e3d7d5;--key:#231414;--key-text:#fff;--mark:#900000;--on:#178a5c;--warn:#9a5b00;--bad:#c4281f;--bad-text:#fff;--plot:#6f5b59;--screen:#1a1111}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,Roboto,sans-serif;overflow-wrap:anywhere;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+a{color:inherit;text-decoration:none}
+main{max-width:680px;margin:0 auto;padding:0 16px}
+header{max-width:680px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 16px 8px;display:flex;align-items:center;gap:8px;min-height:60px;position:relative;z-index:2}
+h1{font-size:22px;line-height:1.2;margin:0;flex:1;min-width:0}h2{font-size:16px;margin:22px 0 0}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.brand{max-width:none;background:var(--blood);color:var(--bone);margin-bottom:14px;padding-left:max(16px,calc((100vw - 648px)/2));padding-right:max(16px,calc((100vw - 648px)/2));padding-bottom:8px}.brand img{display:block}.brand h1{font-size:23px;font-weight:750;letter-spacing:-.01em}.brand .menu>div{color:var(--text)}
+.splash{position:relative;background:var(--blood);color:var(--bone);padding:calc(56px + env(safe-area-inset-top)) 20px 36px;text-align:center}.splash img{display:block;margin:0 auto 14px}.splash h1{font-size:32px;font-weight:750;letter-spacing:-.02em}
+.back{display:flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:-12px;flex:none}.back svg,.menu summary svg{width:26px;height:26px}
+.menu summary{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin-right:-12px;cursor:pointer}.menu summary svg{stroke-width:3.5}
+.menu{z-index:1}.menu>div{position:absolute;right:16px;top:100%;min-width:230px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.menu>div button,.menu>div a{display:block;width:100%;min-height:48px;padding:12px 14px;border:0;background:none;text-align:left;font-weight:400;border-radius:10px}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:4px 16px 12px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips a,.chips button{flex:none;white-space:nowrap;min-height:40px;padding:9px 14px;border-radius:20px;background:var(--panel);border:1px solid var(--line);font-weight:400;font-size:15px;line-height:20px}
+.chips [aria-current],.chips [aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+input:not([type=checkbox]),textarea{width:100%;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}#q{margin-bottom:10px}
+input:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible,pre:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+form{display:grid;gap:12px}label{display:grid;gap:6px;color:var(--muted);font-size:15px}label input,label textarea{font-size:16px;color:var(--text)}
+.list{list-style:none;margin:8px 0 12px;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.list>li+li{border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:12px 1fr auto;gap:12px;align-items:center;padding:11px 14px;min-height:64px}
+.row:active,.entry:active{background:var(--bg)}.row b{display:block;font-weight:600}.row small,.stat{color:var(--muted);font-size:14px}.stat:not(:empty)::before{content:" · "}
+.entry{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:50px;padding:10px 14px}.entry b{font-weight:500}.entry small{color:var(--muted);white-space:nowrap}
+.dot{display:inline-block;flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--muted)}.dot.on{background:var(--on);border-color:var(--on)}.dot.warn{background:var(--warn);border-color:var(--warn)}.dot.bad{background:var(--bad);border-color:var(--bad)}
+.tag{font-size:13px;font-weight:600;color:var(--mark);white-space:nowrap}.tag.wait{color:var(--muted);font-weight:400}
+.state{display:flex;gap:10px;align-items:center;margin:4px 0}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+button,.btn{font:inherit;font-weight:600;min-height:48px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;flex:1 1 auto}.btn{display:inline-flex;align-items:center;justify-content:center}
+button.key{background:var(--key);border-color:var(--key);color:var(--key-text)}.stop{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-marker{display:none}
+.card,.note{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin:12px 0}.card>summary{padding:14px 16px;font-weight:600}.card>summary::after{content:"+";float:right;color:var(--muted)}.card[open]>summary::after{content:"–"}.card>:not(summary){margin:0;padding:0 16px 16px}
+.note{padding:16px}.note p{margin:0 0 12px}.note>:last-child,.note p:last-child{margin-bottom:0}.note.bad{border-color:var(--bad)}
+.quiet,.path{color:var(--muted);font-size:14px;margin:8px 0}.path{font-family:ui-monospace,"Roboto Mono",monospace}
+.tick{display:flex;align-items:flex-start;gap:12px;color:var(--text);font-size:16px;padding:8px 0}.tick input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--mark)}.tick small{display:block;color:var(--muted);font-size:14px}
+dl{display:grid;gap:2px}dt{color:var(--muted);font-size:14px;margin-top:10px}dt:first-child{margin-top:0}dd{margin:0}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}.chart{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0}
+.chart figcaption{display:flex;justify-content:space-between;gap:6px;font-size:14px;color:var(--muted)}.chart figcaption b{color:var(--text);white-space:nowrap}.chart small{color:var(--muted);font-size:13px}
+.chart svg{display:block;width:100%;height:56px;margin:8px 0 4px;touch-action:pan-y;overflow:visible}.chart .line{stroke:var(--plot);vector-effect:non-scaling-stroke}.chart .fill{fill:var(--plot);fill-opacity:.12;stroke:none}.chart .base,.chart .at{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}.chart .at{stroke:var(--muted)}
+.screen{background:var(--screen);color:var(--screen-text);border-radius:14px;padding:12px;margin:10px 0;overflow:auto;font:12.5px/1.5 ui-monospace,"Roboto Mono",monospace;white-space:pre-wrap;overscroll-behavior:contain}
+#log{height:calc(100dvh - 250px);min-height:260px}.logbar{display:flex;gap:8px}.logbar input{flex:1;min-width:0}.logbar button{flex:none;padding:0 12px;font-size:15px}
+label textarea.screen{font-size:14px;line-height:1.5;color:var(--screen-text);background:var(--screen);white-space:pre;height:calc(100dvh - 330px);min-height:260px;margin:0;border-color:transparent}label textarea[name=extra]{height:140px;min-height:0}
+.sticky{position:sticky;bottom:0;margin:0;padding:10px 0 calc(10px + env(safe-area-inset-bottom));background:var(--bg)}
+#findings:not(:empty){display:grid;gap:8px}.finding{background:var(--panel);border-left:4px solid var(--muted);border-radius:8px;padding:10px 12px;font-size:15px}.finding.error{border-color:var(--bad)}.finding.warn{border-color:var(--warn)}
+#term{height:calc(100dvh - 330px);min-height:200px}#term .in{color:#fff;font-weight:600}#term .err{color:#ff9d95}#term .dim{color:var(--screen-dim)}
+#prompt{gap:8px}#prompt label{font-family:ui-monospace,"Roboto Mono",monospace;font-size:13px}#prompt input{font-family:inherit;font-size:16px}.keys{display:flex;gap:6px}.keys button{min-width:0;padding:0 6px;min-height:44px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:648px;margin:0 auto;padding:14px 16px;border-radius:12px;background:var(--text);color:var(--bg);z-index:3;max-height:50vh;overflow:auto;white-space:pre-wrap}
+#toast.bad{background:var(--bad);color:var(--bad-text)}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);padding:20px;width:min(420px,calc(100vw - 32px));margin:auto auto calc(24px + env(safe-area-inset-bottom))}dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog p{margin:0;font-size:18px}dialog .acts{margin:6px 0 0}
+.login{max-width:400px;padding:28px 20px 0}
+"##
+
+/// Runs before the page is drawn, so that a chosen light theme does not flash dark.
+pub const THEME_JS: str = r##"
+try{if(localStorage.getItem('theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}
+"##
+
+pub const JS: str = r##"
+if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+const $=(s,e=document)=>e.querySelector(s),$$=(s,e=document)=>[...e.querySelectorAll(s)];
+const ENV=document.body.dataset.env||'',keep={get(k){try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}},set(k,v){try{v===null?sessionStorage.removeItem(k):sessionStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+// The names of the environments, from the start page: other pages know only the number.
+{const m=$('nav[aria-label=Environment]');if(m||$('.brand'))try{localStorage.setItem('envs',JSON.stringify(m?Object.fromEntries($$('a',m).map(a=>[new URL(a.href).searchParams.get('env'),a.textContent])):{}))}catch(e){}}
+const PLACE=(()=>{try{return JSON.parse(localStorage.getItem('envs')||'{}')[ENV]||''}catch(e){return''}})();
+{const h=$('header .back');if(h&&PLACE){const p=document.createElement('p');p.className='quiet';p.textContent='Environment: '+PLACE;$('main').prepend(p)}}
+document.addEventListener('submit',e=>{if(e.target.matches('form[action="/logout"]'))try{sessionStorage.clear()}catch(e){}});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let hush,watching=0,dirty=false;
+function say(text,bad,stay){const t=$('#toast');if(!t)return;clearTimeout(hush);t.textContent=text;t.classList.toggle('bad',!!bad);t.hidden=false;if(!stay)hush=setTimeout(()=>{t.hidden=true},bad?15000:3500)}
+{const t=$('#toast');if(t)t.addEventListener('click',()=>{t.hidden=true})}
+// Asks in the page. With `value` it also asks for a text and gives that back.
+function ask(text,label,value){return new Promise(done=>{const d=$('#ask'),i=$('#answer');$('p',d).textContent=text;$('[value=yes]',d).textContent=label;
+  i.hidden=value===undefined;i.value=value||'';d.returnValue='';d.onclose=()=>done(d.returnValue==='yes'?(value===undefined||i.value.trim()):false);d.showModal();if(value!==undefined)i.focus();else $('[value=yes]',d).focus()})}
+{const i=$('#answer');if(i)i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#ask').close('yes')}})}
+// Gives the reply's JSON, or throws a sentence to show.
+async function call(path,method='GET',body){let r,j=null;
+  try{r=await fetch(path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined})}catch(e){throw Error('The app did not answer. Check your connection.')}
+  if(r.status===401){location.href='/login';throw Error('Log in again.')}
+  try{j=await r.json()}catch(e){}
+  if(!r.ok)throw Object.assign(Error(j&&j.detail||'The app answered with error '+r.status+'.'),{status:r.status});return j}
+
+// ---- the changing part of a page ----
+let seen=$('#live')?.innerHTML,tag='';
+async function refresh(){const live=$('#live');if(!live)return;let r;
+  try{r=await fetch(location.href,{credentials:'same-origin',headers:tag?{'If-None-Match':tag}:{}})}catch(e){return}
+  if(r.redirected&&new URL(r.url).pathname==='/login'){location.href='/login';return}
+  if(!r.ok)return;// 304: nothing changed
+  tag=r.headers.get('ETag')||'';
+  const next=$('#live',new DOMParser().parseFromString(await r.text(),'text/html'));if(!next||next.innerHTML===seen)return;
+  seen=next.innerHTML;live.replaceWith(document.adoptNode(next));filter();showStats();lock()}
+
+// ---- search and filters on the start page ----
+const q=$('#q'),FK='filter:'+ENV;let shown='all';
+function filter(){if(!q)return;const w=q.value.trim().toLowerCase();let n=0;
+  $$('#live [data-find]').forEach(li=>{const hit=li.dataset.find.toLowerCase().includes(w)&&li.dataset.marks.split(' ').includes(shown);li.hidden=!hit;if(hit)n++});
+  $$('#live h2').forEach(h=>{h.hidden=!$('li:not([hidden])',h.nextElementSibling);h.nextElementSibling.hidden=h.hidden});
+  $$('#filters button').forEach(b=>{const m=b.dataset.show;b.setAttribute('aria-pressed',m===shown);
+    if(b.dataset.label===undefined)b.dataset.label=b.textContent;
+    const c=$$('#live [data-marks]').filter(li=>li.dataset.marks.split(' ').includes(m)).length;b.textContent=b.dataset.label+' '+c});
+  $('#none').hidden=n>0;keep.set(FK,[q.value,shown])}
+if(q){const f=keep.get(FK);if(f){q.value=f[0];if($$('#filters button').some(b=>b.dataset.show===f[1]))shown=f[1]}
+  q.addEventListener('input',filter);$('#filters').addEventListener('click',e=>{const b=e.target.closest('button');if(b){shown=b.dataset.show;filter()}});filter()}
+document.addEventListener('click',e=>{const m=$('.menu[open]');if(m&&(!m.contains(e.target)||e.target.closest('.menu button')))m.open=false});
+
+{const b=$('#theme'),root=document.documentElement;if(b){const name=()=>{b.textContent=root.dataset.theme==='light'?'Dark theme':'Light theme'};name();
+  b.addEventListener('click',()=>{const light=root.dataset.theme!=='light';if(light)root.dataset.theme='light';else delete root.dataset.theme;try{localStorage.setItem('theme',light?'light':'dark')}catch(e){}name()})}}
+
+// ---- background jobs ----
+function lock(){$$('button[data-post]').forEach(b=>{b.disabled=watching>0})}
+async function follow(job){watching++;lock();const t0=job.t0;let lost=0;
+  for(;;){const s=Math.round((Date.now()-t0)/1000);say(job.doing+(s>4?' ('+(s<60?s+' s':Math.floor(s/60)+' min '+s%60+' s')+')':''),false,true);
+    let j;try{j=await call('/data/job/'+job.id);lost=0}catch(e){if(e.status===404){keep.set('job',null);say(e.message,true);break}if(++lost>200)break;await wait(2000);continue}
+    if(j.phase==='done'||j.phase==='failed'){keep.set('job',null);
+      if(j.phase==='failed')say(j.message,true);else{say(job.done);if(job.then){location.href=job.then;return}}
+      break}
+    await wait(s<5?500:1500)}
+  watching--;lock();refresh()}
+async function start(path,o){try{const r=await call(path,'POST');const job={id:r.id,doing:o.doing,done:o.done,then:o.then,t0:Date.now()};keep.set('job',job);follow(job)}catch(e){say(e.message,true)}}
+{const job=keep.get('job');if(job&&$('#toast'))follow(job)}
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-post]');if(!b||watching)return;
+  const d={...b.dataset};let path=d.post;
+  const also=$$('input[data-also]').filter(i=>i.checked).map(i=>i.dataset.also);also.forEach(a=>{path+='&'+a+'=1'});
+  if(d.ask&&!await ask(d.ask+(also.length?' Its '+also.join(' and ')+' are deleted too.':'')+(PLACE?' Environment: '+PLACE+'.':''),b.textContent))return;start(path,d)});
+
+// ---- forms ----
+document.addEventListener('input',e=>{if(e.target.closest('form[data-deploy]')||e.target.matches('form[data-save] textarea'))dirty=true});
+addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});
+document.addEventListener('submit',async e=>{const f=e.target;if(!f.dataset.save)return;e.preventDefault();
+  const body={},deploy=e.submitter&&e.submitter.value==='deploy';
+  for(const [k,v] of new FormData(f))if(k==='ids')(body.ids=body.ids||[]).push(v);else body[k]=v.replace(/\r\n/g,'\n');
+  const fresh=f.dataset.save.startsWith('/save/new'),name=f.dataset.name||body.name;
+  if(deploy&&!await ask((fresh?'Create ':'Save and deploy ')+name+(fresh?' and deploy it?':'?')+(PLACE?' Environment: '+PLACE+'.':''),'Deploy'))return;
+  const bs=$$('button',f);bs.forEach(b=>{b.disabled=true});
+  try{const r=await call(f.dataset.save,'POST',body);dirty=false;if(f.elements.hash)f.elements.hash.value=r.hash;
+    const env='?env='+encodeURIComponent(ENV),at='/s/'+encodeURIComponent(name)+env;
+    if(deploy)await start(fresh?'/do/s/'+encodeURIComponent(name)+'/deploy'+env:f.dataset.deploy,{doing:'Deploying '+name,done:name+' is deployed'});
+    else say(f.dataset.done);
+    if(fresh)location.href=at;else if(f.dataset.save.startsWith('/save/adopt'))f.remove()}
+  catch(err){say(err.message,true)}
+  bs.forEach(b=>{b.disabled=false})});
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-check]');if(!b)return;const out=$('#findings');b.disabled=true;
+  try{const r=await call(b.dataset.check,'POST',{content:b.form.elements.content.value});out.textContent='';
+    if(!r.findings.length)say('No problems found');
+    for(const x of r.findings){const d=document.createElement('div');d.className='finding '+(/^err/.test(x.severity)?'error':/^warn/.test(x.severity)?'warn':'');d.textContent=x.severity+(x.line?', line '+x.line:'')+': '+x.message;out.appendChild(d)}
+    if(r.findings.length)out.scrollIntoView({block:'nearest'})}
+  catch(err){say(err.message,true)}b.disabled=false});
+// Files in a container.
+document.addEventListener('click',async e=>{const n=e.target.closest('button[data-new]'),r=e.target.closest('button[data-remove]');
+  try{if(n){const name=await ask(n.dataset.kind==='file'?'Name of the new file':'Name of the new folder','Create','');if(!name)return;
+      await call(n.dataset.new,'POST',{path:n.dataset.dir+name,kind:n.dataset.kind});location.reload()}
+    if(r){if(!await ask(r.dataset.ask,'Delete'))return;await call(r.dataset.remove,'POST',{path:r.dataset.path});dirty=false;location.replace(r.dataset.then)}}
+  catch(err){say(err.message,true)}});
+$$('time').forEach(t=>{const d=new Date(t.dateTime);if(!isNaN(d))t.textContent=d.toLocaleString([],{dateStyle:'medium',timeStyle:'short'})});
+
+// ---- CPU and memory ----
+const HK='stats:'+ENV,CAP=150;
+// Kept between pages as one list of times and, per name, CPU and whole MB for each of them (null: not running then).
+const pack=h=>{const t=[...new Set(Object.values(h).flatMap(a=>a.map(p=>p[0])))].sort((a,b)=>a-b),at=new Map(t.map((x,i)=>[x,i])),d={};
+  for(const k in h){const c=Array(t.length).fill(null),m=Array(t.length).fill(null);for(const p of h[k]){const i=at.get(p[0]);c[i]=p[1];m[i]=Math.round(p[2]/1048576)}d[k]=[c,m]}return{t,d}};
+const unpack=s=>{const h={};if(s&&s.t)for(const k in s.d){const a=s.t.map((t,i)=>[t,s.d[k][0][i],s.d[k][1][i]*1048576]).filter((p,i)=>s.d[k][0][i]!==null);if(a.length)h[k]=a}return h};
+const hist=unpack(keep.get(HK));
+const mem=n=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':Math.round(n/1048576)+' MB',cpu=n=>(n<10?n.toFixed(1):Math.round(n))+'%';
+const last=k=>{const h=hist[k];return h&&Date.now()-h[h.length-1][0]<20000?h[h.length-1]:null};
+function showStats(){$$('[data-stat]').forEach(e=>{const v=last(e.dataset.stat);e.textContent=v?cpu(v[1])+' · '+mem(v[2]):''});$$('[data-chart]').forEach(f=>draw(f))}
+function draw(f,at){const h=(hist[f.dataset.chart]||[]).filter(p=>Date.now()-p[0]<600000),i=f.dataset.measure==='cpu'?1:2,fmt=i===1?cpu:mem,svg=$('svg',f),b=$('figcaption b',f),note=$('small',f);
+  if(!h.length){b.textContent='–';svg.textContent='';note.textContent=f.dataset.tried?'Not running':'Collecting';return}
+  const peak=Math.max(...h.map(p=>p[i])),t0=h[0][0],t1=Math.max(h[h.length-1][0],t0+1),x=p=>(p[0]-t0)/(t1-t0)*160,y=p=>46-(peak?p[i]/peak*42:0);
+  const d=h.length>1?h.map((p,n)=>(n?'L':'M')+x(p).toFixed(1)+' '+y(p).toFixed(1)).join(''):'M0 '+y(h[0]).toFixed(1)+'H160';
+  const put=(n,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);svg.appendChild(e)};
+  svg.textContent='';put('path',{class:'base',d:'M0 47H160'});put('path',{class:'fill',d:d+(h.length>1?'L160 47L0 47Z':'V47H0Z')});put('path',{class:'line',d});
+  let p=h[h.length-1];
+  if(at!==undefined){p=h.reduce((a,c)=>Math.abs(x(c)-at)<Math.abs(x(a)-at)?c:a);put('path',{class:'at',d:'M'+x(p)+' 0V47'})}
+  b.textContent=fmt(p[i]);const mins=Math.max(1,Math.round((t1-t0)/60000));
+  note.textContent=at===undefined?'Peak '+fmt(peak)+' in '+mins+' min':new Date(p[0]).toLocaleTimeString();
+  svg.setAttribute('aria-label',$('figcaption span',f).textContent+' now '+fmt(h[h.length-1][i])+', peak '+fmt(peak)+' in the last '+mins+' minutes')}
+$$('[data-chart]').forEach(f=>{const s=$('svg',f),move=e=>{const r=s.getBoundingClientRect();f.dataset.held='1';draw(f,(e.clientX-r.left)/r.width*160)},off=()=>{delete f.dataset.held;draw(f)};
+  s.addEventListener('pointerdown',move);s.addEventListener('pointermove',move);s.addEventListener('pointerleave',off);s.addEventListener('pointercancel',off)});
+async function readStats(){let rows;try{const r=await fetch('/data/stats?env='+encodeURIComponent(ENV),{credentials:'same-origin'});if(!r.ok)return;rows=await r.json()}catch(e){return}
+  const t=Date.now(),sum={};for(const r of rows){sum['c:'+r.name]=[r.cpu,r.memory];if(r.stack){const s=sum['s:'+r.stack]=sum['s:'+r.stack]||[0,0];s[0]+=r.cpu;s[1]+=r.memory}}
+  for(const k in hist)if(!sum[k]&&t-hist[k][hist[k].length-1][0]>600000)delete hist[k];
+  for(const k in sum){const h=hist[k]=hist[k]||[];h.push([t,+sum[k][0].toFixed(2),sum[k][1]]);if(h.length>CAP)h.shift()}
+  $$('[data-chart]').forEach(f=>{f.dataset.tried='1'});if(!$('[data-held]'))showStats()}
+// One clock for everything that changes, so that the phone's radio can rest in between: charts every 5 s, the rest every 10 s.
+const charts=!!$('[data-chart]'),stats=ENV&&(charts||!!$('[data-stat]'));let beat=0;
+if(stats){showStats();readStats();addEventListener('pagehide',()=>keep.set(HK,pack(hist)))}
+if(stats||$('#live')){setInterval(()=>{if(document.hidden)return;beat++;if(stats&&(charts||beat%2===0))readStats();if(beat%2===0)refresh()},5000);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)return;refresh();if(stats)readStats()})}
+
+// ---- log ----
+// The text shown and a newer end of the same log as one text, or null when they do not meet.
+const join=(a,b)=>{const line=b.slice(0,b.indexOf('\n')+1);if(!line)return null;
+  for(let i=a.indexOf(line,Math.max(0,a.length-b.length));i>=0;i=a.indexOf(line,i+1))if((!i||a[i-1]==='\n')&&b.startsWith(a.slice(i)))return a.slice(0,i)+b;
+  return null};
+const log=$('#log');if(log){let tail=300,have=0,mark=[],on=true,text=null,busy=false;const f=$('#follow'),lq=$('#logq');
+  const paint=()=>{const w=lq.value.trim().toLowerCase(),t=w?text.split('\n').filter(l=>l.toLowerCase().includes(w)).join('\n'):text;log.textContent=t||(w?'No line matches.':'No log lines yet.');if(on)log.scrollTop=log.scrollHeight};
+  // A long log is loaded whole once; after that only its last 300 lines are asked for and joined on.
+  async function load(){if(busy)return;busy=true;const n=have===tail?300:tail;
+    try{const r=await fetch(log.dataset.src+'&tail='+n,{credentials:'same-origin',headers:mark[0]===n?{'If-None-Match':mark[1]}:{}});if(r.status===401){location.href='/login';return}
+      if(r.status===304)return;
+      if(!r.ok){text=(await r.json()).detail;have=0;mark=[];paint();return}
+      const t=await r.text(),all=n===tail?t:join(text,t);if(all===null){have=0;return}
+      have=tail;mark=[n,r.headers.get('ETag')||''];if(all!==text){text=all.length>2e6?all.slice(all.indexOf('\n',all.length-2e6)+1):all;paint()}}
+    catch(e){if(text===null)log.textContent='The log could not be loaded. Trying again.'}finally{busy=false}}
+  const set=v=>{on=v;f.setAttribute('aria-pressed',v);f.textContent=v?'Pause':'Follow';if(v){log.scrollTop=log.scrollHeight;load()}};
+  f.addEventListener('click',()=>set(!on));lq.addEventListener('input',()=>{if(text!==null)paint()});
+  $('#more').addEventListener('click',e=>{tail=tail<2000?2000:5000;if(tail===5000)e.target.hidden=true;load()});
+  setInterval(()=>{if(on&&!document.hidden)load()},3000);load()}
+
+// ---- shell ----
+const term=$('#term');if(term){const form=$('#prompt'),input=form.elements.command,K='shell:'+term.dataset.run,was=keep.get(K)||{cwd:'/',past:[]};let cwd=was.cwd,past=was.past,at=past.length,busy=false;
+  const where=()=>{$('#cwd').textContent=cwd+' $'},add=(t,c)=>{if(!t)return;const s=document.createElement('span');if(c)s.className=c;s.textContent=t.length>200000?'(start left out)\n'+t.slice(-200000):t;if(!t.endsWith('\n'))s.textContent+='\n';term.appendChild(s);term.scrollTop=term.scrollHeight};where();
+  form.addEventListener('submit',async e=>{e.preventDefault();const command=input.value;if(!command.trim()||busy)return;busy=true;input.value='';
+    past=past.filter(x=>x!==command).concat(command).slice(-50);at=past.length;add(cwd+' $ '+command,'in');$('#cwd').textContent='Running';
+    try{const r=await call(term.dataset.run,'POST',{command,cwd});add(r.stdout);add(r.stderr,'err');if(r.exit_code)add('exit code '+r.exit_code,'dim');cwd=r.cwd}catch(err){add(err.message,'err')}
+    busy=false;where();keep.set(K,{cwd,past});input.focus()});
+  $$('[data-key]',form).forEach(b=>{b.addEventListener('pointerdown',e=>e.preventDefault());b.addEventListener('click',()=>{const k=b.dataset.key;
+    if(k==='clear')term.textContent='';else if(k==='up'||k==='down'){at=Math.max(0,Math.min(past.length,at+(k==='up'?-1:1)));input.value=past[at]||''}
+    else input.setRangeText(k,input.selectionStart,input.selectionEnd,'end');input.focus()})})}
+"##

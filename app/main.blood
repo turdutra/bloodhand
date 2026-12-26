@@ -1,0 +1,493 @@
+/// BloodHand: a phone web UI in front of Dockhand's API. Settings come from the environment.
+namespace app
+
+priv const HEALTH: u32 = 1
+priv const LOGIN_PAGE: u32 = 2
+priv const LOGIN: u32 = 3
+priv const LOGOUT: u32 = 4
+priv const STYLE: u32 = 5
+priv const SCRIPT: u32 = 6
+priv const MANIFEST: u32 = 7
+priv const WORKER: u32 = 8
+priv const ICON: u32 = 9
+priv const THEME: u32 = 10
+priv const HOME: u32 = 20
+priv const STACK: u32 = 21
+priv const STACK_LOG: u32 = 22
+priv const STACK_COMPOSE: u32 = 23
+priv const STACK_ENV: u32 = 24
+priv const DEPLOYS: u32 = 25
+priv const DEPLOY_LOG: u32 = 26
+priv const STACK_DELETE: u32 = 27
+priv const NEW: u32 = 28
+priv const ADOPT: u32 = 29
+priv const CONTAINER: u32 = 30
+priv const CONTAINER_LOG: u32 = 31
+priv const SHELL: u32 = 32
+priv const FILES: u32 = 33
+priv const FILE: u32 = 34
+priv const INSPECT: u32 = 35
+/// From here on replies are data for the script, not pages.
+priv const DATA: u32 = 40
+priv const LOG: u32 = 40
+priv const STATS: u32 = 41
+priv const JOB: u32 = 42
+priv const DO_CONTAINER: u32 = 50
+priv const DO_STACK: u32 = 51
+priv const DO_CHECK: u32 = 52
+priv const SAVE_STACK: u32 = 60
+priv const SAVE_NEW: u32 = 61
+priv const SAVE_ADOPT: u32 = 62
+priv const SAVE_CONTAINER: u32 = 63
+priv const CHECK_COMPOSE: u32 = 64
+priv const RUN: u32 = 65
+
+priv fn routes() -> Vec<webapp.Route> {
+    let out = [webapp.Route { method: .Get, path: "/health", id: HEALTH, inline_json: "{\"ok\":true}" }]
+    for (path, id) in [("/login", LOGIN_PAGE), ("/app.css", STYLE), ("/app.js", SCRIPT), ("/theme.js", THEME), ("/manifest.webmanifest", MANIFEST), ("/sw.js", WORKER), ("/icons/{file}", ICON),
+        ("/", HOME), ("/new", NEW), ("/adopt", ADOPT), ("/s/{name}", STACK), ("/s/{name}/log", STACK_LOG), ("/s/{name}/compose", STACK_COMPOSE), ("/s/{name}/env", STACK_ENV),
+        ("/s/{name}/deploys", DEPLOYS), ("/s/{name}/deploys/{run}", DEPLOY_LOG), ("/s/{name}/delete", STACK_DELETE),
+        ("/c/{name}", CONTAINER), ("/c/{name}/log", CONTAINER_LOG), ("/c/{name}/shell", SHELL), ("/c/{name}/files", FILES), ("/c/{name}/file", FILE), ("/c/{name}/inspect", INSPECT),
+        ("/data/log/{name}", LOG), ("/data/stats", STATS), ("/data/job/{id}", JOB)] {
+        out.push(webapp.Route { method: .Get, path: path.clone(), id })
+    }
+    for (path, id) in [("/login", LOGIN), ("/logout", LOGOUT), ("/do/c/{name}/{action}", DO_CONTAINER), ("/do/s/{name}/{action}", DO_STACK), ("/do/check", DO_CHECK),
+        ("/save/s/{name}/{what}", SAVE_STACK), ("/save/new", SAVE_NEW), ("/save/adopt", SAVE_ADOPT), ("/save/c/{name}/{what}", SAVE_CONTAINER), ("/check/{name}", CHECK_COMPOSE), ("/run/{name}", RUN)] {
+        out.push(webapp.Route { method: .Post, path: path.clone(), id, max_body: if id < DATA { 4_096 } else { 1_048_576 } })
+    }
+    out
+}
+
+/// Shell commands that run at the same time; the other workers stay free for pages.
+priv const RUN_SLOTS: u64 = 3
+@derive(std.Json)
+priv struct Accepted { id: u64 }
+
+@derive(std.Json)
+priv struct JobReply { phase: str, message: str }
+
+/// `hash` is the saved file's new hash.
+@derive(std.Json)
+priv struct Saved { ok: bool = true, hash: str = "" }
+
+@derive(std.Json)
+priv struct Checks { findings: Vec<dockhand.Finding> }
+
+@derive(std.Json)
+priv struct Output { stdout: str, stderr: str, exit_code: i64, cwd: str }
+
+/// What the script posts; each route reads the fields it needs.
+@derive(std.Json)
+priv struct Form {
+    name: str = ""
+    path: str = ""
+    kind: str = ""
+    content: str = ""
+    extra: str = ""
+    hash: str = ""
+    ids: Vec<str> = []
+    command: str = ""
+    cwd: str = ""
+}
+
+priv fn now_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+priv fn manifest() -> webapp.Manifest {
+    webapp.Manifest {
+        name: "BloodHand", short_name: "BloodHand", description: "Your compose stacks on your phone",
+        background_color: "#120d0d", theme_color: "#900000",
+        icons: [
+            webapp.Icon { src: "/icons/192.png", sizes: "192x192" },
+            webapp.Icon { src: "/icons/512.png", sizes: "512x512" },
+            webapp.Icon { src: "/icons/maskable-512.png", sizes: "512x512", purpose: "maskable" },
+            webapp.Icon { src: "/icons/monochrome-512.png", sizes: "512x512", purpose: "monochrome" },
+        ],
+        shortcuts: [webapp.Shortcut { name: "New stack", url: "/new" }],
+    }
+}
+
+/// Files a browser may fetch without a login.
+priv fn public_file(req: http.Request, route: u32, file: str) -> Option<http.Response> {
+    if route == STYLE { return .Some(webapp.keep(req, webapp.stylesheet(CSS), CSS_V)) }
+    if route == SCRIPT { return .Some(webapp.keep(req, webapp.script(JS), JS_V)) }
+    if route == THEME { return .Some(webapp.keep(req, webapp.script(THEME_JS), THEME_V)) }
+    if route == MANIFEST { return .Some(manifest().response()) }
+    if route == WORKER { return .Some(webapp.live_service_worker()) }
+    if route != ICON { return .None }
+    .Some(if file == "192.png" { webapp.png(ICON_192) } else if file == "512.png" { webapp.png(ICON_512) }
+        else if file == "maskable-512.png" { webapp.png(ICON_MASKABLE_512) } else if file == "32.png" { webapp.png(ICON_32) }
+        else if file == "monochrome-512.png" { webapp.png(ICON_MONOCHROME_512) } else if file == "hand.png" { webapp.png(ICON_HAND) }
+        else { webapp.error(404, "Not Found") })
+}
+
+priv fn page(move html: http.SafeHtml) -> http.Response {
+    http.Response.html(200, move html).with_header("Cache-Control", "no-store")
+}
+
+/// The environment in the address, or Dockhand's first one.
+priv fn place(d: dockhand.Config, wanted: str) -> Place needs { http.Client } fails { dockhand.Error } {
+    let all = dockhand.environments(d)?
+    if all.is_empty() { fail dockhand.Error.Refused { status: 200, message: "Dockhand has no environments yet." } }
+    let env = all[0].id.clone()
+    for e in all { if e.id == wanted { env = e.id.clone() } }
+    Place { env, all }
+}
+
+/// Extras that a page can do without when Dockhand does not give them.
+priv fn updates_or_none(d: dockhand.Config, env: str) -> Vec<dockhand.Update> needs { http.Client } {
+    dockhand.pending_updates(d, env) catch { _ => [] }
+}
+
+priv fn tags_or_none(d: dockhand.Config) -> Vec<dockhand.Tag> needs { http.Client } { dockhand.tags(d) catch { _ => [] } }
+
+priv fn tagged_or_none(d: dockhand.Config, env: str) -> Vec<(str, Vec<str>)> needs { http.Client } {
+    dockhand.stack_tags(d, env) catch { _ => [] }
+}
+
+priv fn stack(d: dockhand.Config, env: str, name: str) -> dockhand.Stack needs { http.Client } fails { dockhand.Error } {
+    for s in move dockhand.stacks(d, env)? { if s.name == name { return s } }
+    fail dockhand.Error.Refused { status: 404, message: "There is no stack named $name." }
+}
+
+/// A container and the stack it belongs to, or "". Dockhand's stack list has both, and it is much shorter than
+/// the container list, which is needed only for a container outside every stack.
+priv fn locate(d: dockhand.Config, env: str, name: str) -> (dockhand.Container, str) needs { http.Client } fails { dockhand.Error } {
+    let home = ""
+    for s in (try dockhand.stacks(d, env)).ok() ?? [] {
+        for c in s.containers {
+            if c.name == name {
+                if !c.status.is_empty() { return (c.clone(), s.name.clone()) }
+                // This Dockhand leaves the status, and with it the health, out of the stack list.
+                home = s.name.clone()
+            }
+        }
+    }
+    (find(d, env, name)?, home)
+}
+
+/// `usual` is the environment to try when `wanted` is "": the default one of last time, or "".
+priv fn home(d: dockhand.Config, wanted: str, usual: str) -> http.Response needs { http.Client, std.tasks.Tasks } fails { dockhand.Error } {
+    // With a good guess nothing has to wait for the list of environments; `place` still has the last word.
+    let env = if !wanted.is_empty() { wanted.clone() } else if !usual.is_empty() { usual.clone() } else { place(d, "")?.env }
+    // `try`: a failure here would cancel the other calls, and then theirs could be the one that is shown.
+    let (where, stacks, all_of_them, updates, tags, tagged) = all {
+        try place(d, wanted), try dockhand.stacks(d, env), try dockhand.containers(d, env), updates_or_none(d, env), tags_or_none(d), tagged_or_none(d, env),
+    }
+    let p = where?
+    // The guess was wrong, or the environment in the link is gone.
+    if p.env != env { return home(d, p.env, "")? }
+    let list = stacks?
+    let inside: Vec<str> = []
+    for s in list { for c in s.containers { inside.push(c.id.clone()) } }
+    let loose = [c.clone() for c in all_of_them? if !inside.contains(c.id)]
+    let r = page(home_page(Home { place: p, stacks: list, loose, updates, tags, tagged }))
+    if !wanted.is_empty() || env == usual { return r }
+    r.with_header("Set-Cookie", "bloodhand_env=${esc(env)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")
+}
+
+/// The page that asks knows the container's id, which saves looking it up every few seconds. After an update
+/// the name has another id and Dockhand refuses the old one.
+priv fn log_of(d: dockhand.Config, env: str, name: str, id: str, tail: u64) -> str needs { http.Client } fails { dockhand.Error } {
+    if !id.is_empty() {
+        try { return dockhand.logs(d, env, id, tail)? } catch {
+            dockhand.Error.Refused { .. } => (),
+            e => fail e,
+        }
+    }
+    dockhand.logs(d, env, locate(d, env, name)?.0.id, tail)?
+}
+
+/// The container Dockhand runs in, when its address names one.
+priv fn dock_name(d: dockhand.Config) -> str {
+    let host = webauth.url_host(d.base_url)
+    host.split(":")[0].clone()
+}
+
+/// The page that asks what to delete, with a warning when the stack holds Dockhand or this app.
+priv fn ask_delete(d: dockhand.Config, env: str, name: str) -> http.Response needs { http.Client, std.tasks.Tasks } fails { dockhand.Error } {
+    let (p, s) = all { dockhand.delete_preview(d, env, name)?, try stack(d, env, name) }
+    let own = match s { .Ok(x) => own_branch(x.containers, dock_name(d)), .Err(_) => "" }
+    page(delete_page(env, name, p, own))
+}
+
+/// An absolute path inside a container.
+priv fn clean_path(p: str) -> str { if p.starts_with("/") { p.clone() } else { "/$p" } }
+
+/// Whether `p` names one thing below "/". "//", "/." and "/etc/.." mean the whole file system.
+pub fn names_something(p: str) -> bool {
+    let some = false
+    for part in p.split("/") {
+        if part == ".." { return false }
+        if !part.is_empty() && part != "." { some = true }
+    }
+    some && p.starts_with("/")
+}
+
+priv fn show(d: dockhand.Config, route: u32, req: http.Request) -> http.Response needs { http.Client, std.tasks.Tasks } fails { dockhand.Error } {
+    let env = webapp.query(req, "env")
+    if route == HOME { return home(d, env, webauth.cookie_value(req.header("Cookie") ?? "", "bloodhand_env"))? }
+    // Links carry the environment; an app shortcut does not.
+    if env.is_empty() { env = place(d, "")?.env }
+    let name = webapp.param(req, 0)
+    if route == NEW { return page(new_page(env)) }
+    if route == ADOPT { return page(adopt_page(env, dockhand.scan(d)?)) }
+    if route == STACK {
+        let (s, updates, tags, tagged) = all { stack(d, env, name)?, updates_or_none(d, env), tags_or_none(d), tagged_or_none(d, env) }
+        let mine: Vec<str> = []
+        for t in tagged { if t.0 == name { mine = t.1.clone() } }
+        return page(stack_page(env, s, updates, tags, mine, dock_name(d)))
+    }
+    if route == STACK_LOG { return page(stack_log_page(env, stack(d, env, name)?, webapp.query(req, "c"))) }
+    if route == STACK_COMPOSE { return page(stack_file_page(env, name, .Compose, dockhand.stack_file(d, env, name, .Compose)?)) }
+    if route == STACK_ENV { return page(stack_file_page(env, name, .Env, dockhand.stack_file(d, env, name, .Env)?)) }
+    if route == DEPLOYS { return page(deploys_page(env, name, dockhand.deploys(d, env, name)?)) }
+    if route == DEPLOY_LOG { return page(text_page(env, "Deploy log", "/s/${esc(name)}/deploys?env=${esc(env)}", dockhand.deploy_log(d, env, name, webapp.param(req, 1))?, "")) }
+    if route == STACK_DELETE { return ask_delete(d, env, name)? }
+    if route == STATS { return http.Response.json(200, dockhand.stats(d, env)?).with_header("Cache-Control", "no-store") }
+    if route == LOG {
+        let tail = std.num.clamp((try std.num.parse_u64(webapp.query(req, "tail"))).ok() ?? 300, 1, 5000)
+        return http.Response.text(200, log_of(d, env, name, webapp.query(req, "id"), tail)?).with_header("Cache-Control", "no-store")
+    }
+    if route == CONTAINER {
+        // The link carries the id, so the details need not wait for the lookup; they count only when the id is still right.
+        let id = webapp.query(req, "id")
+        let (at, updates, early) = all { locate(d, env, name)?, updates_or_none(d, env), if id.is_empty() { "" } else { (try dockhand.inspect(d, env, id)).ok() ?? "" } }
+        let (c, home) = at
+        let raw = if early.is_empty() || c.id != id { dockhand.inspect(d, env, c.id)? } else { early }
+        return page(container_page(env, c, home, updates, dockhand.parse_facts(raw), dock_name(d)))
+    }
+    let (c, home) = locate(d, env, name)?
+    if route == INSPECT {
+        // This app's own container shows the API token here.
+        let full = dockhand.inspect(d, env, c.id)?
+        let raw = if d.token.is_empty() { full } else { full.replace(d.token, "(hidden)") }
+        let nice = std.json.format_pretty(raw) catch { _ => raw.clone() }
+        return page(text_page(env, "Inspect $name", "/c/${esc(name)}?env=${esc(env)}", nice, "This can include passwords from the container's environment."))
+    }
+    if route == FILE {
+        let path = clean_path(webapp.query(req, "path"))
+        return page(file_page(env, name, path, dockhand.read_file(d, env, c.id, path)?))
+    }
+    if route == CONTAINER_LOG { return page(container_log_page(env, name, c.id, home)) }
+    if route == SHELL { return page(shell_page(env, name, home)) }
+    let path = clean_path(webapp.query(req, "path"))
+    page(files_page(env, name, home, path, dockhand.list_files(d, env, c.id, path)?))
+}
+
+/// The background change a request asks for, or `.None` when it is not on the list.
+priv fn work_for(d: dockhand.Config, env: str, route: u32, req: http.Request) -> Option<Work> needs { http.Client } fails { dockhand.Error } {
+    if route == DO_CHECK { return .Some(Work.CheckUpdates) }
+    let name = webapp.param(req, 0)
+    let action = webapp.param(req, 1)
+    if route == DO_CONTAINER {
+        if action == "update" { return .Some(Work.Update { names: [name] }) }
+        let a = dockhand.ContainerAction.parse(action)
+        return if a is .Some(x) { .Some(Work.Container { name, action: x }) } else { .None }
+    }
+    if action == "update" {
+        let (ready, _) = updates_in(stack(d, env, name)?.containers, dockhand.pending_updates(d, env)?)
+        if ready.is_empty() { fail dockhand.Error.Refused { status: 409, message: "No update is waiting for this stack." } }
+        return .Some(Work.Update { names: ready })
+    }
+    if action == "deploy" { return .Some(Work.Deploy { name }) }
+    if action == "recreate" { return .Some(Work.Recreate { name }) }
+    if action == "down" { return .Some(Work.Down { name }) }
+    if action == "delete" { return .Some(Work.Delete { name, volumes: webapp.query(req, "volumes") == "1", files: webapp.query(req, "files") == "1" }) }
+    let a = dockhand.StackAction.parse(action)
+    if a is .Some(x) { .Some(Work.Stack { name, action: x }) } else { .None }
+}
+
+/// Separates a command's output from the directory it ended in. Different every time, so that output cannot
+/// pretend to be it.
+priv fn new_mark() -> str needs { std.sys.Clock } { "--bloodhand-${std.time.wall_ns()}--" }
+
+/// Runs one shell command where the last one ended. The text goes in as an argument, never into the script.
+priv fn run_command(d: dockhand.Config, env: str, id: str, f: Form) -> Output needs { http.Client, std.sys.Clock } fails { dockhand.Error } {
+    let mark = new_mark()
+    // Without the directory the command must not run: `rm -r *` would empty another one.
+    let script = "cd \"$$1\" 2>/dev/null || { printf '%s is not there any more, so the command was not run. You are in %s now.\\n' \"$$1\" \"$$PWD\" >&2; printf '%s%s' '$mark' \"$$PWD\"; exit 1; }; eval \"$$2\"; code=$$?; printf '%s%s' '$mark' \"$$PWD\"; exit $$code"
+    let cwd = clean_path(f.cwd)
+    let r = dockhand.run(d, env, id, ["/bin/sh", "-c", script, "sh", cwd.clone(), f.command.clone()])?
+    let out = r.stdout.clone()
+    // The last mark is ours; a command that ends the shell leaves none.
+    let parts = out.split(mark)
+    if parts.len() > 1 {
+        let last = parts[parts.len() - 1].trim()
+        if last.starts_with("/") { cwd = last }
+        parts.truncate(parts.len() - 1)
+        out = std.text.join(parts, mark)
+    }
+    Output { stdout: dockhand.strip_ansi(out), stderr: dockhand.strip_ansi(r.stderr), exit_code: r.exit_code, cwd }
+}
+
+/// Saves that finish quickly, and shell commands.
+priv fn save(d: dockhand.Config, env: str, route: u32, req: http.Request) -> http.Response needs { http.Client, std.sys.Clock } fails { dockhand.Error } {
+    let f = std.json.decode_bytes<Form>(req.body_bytes()) catch { _ => return webapp.error(400, "The form was not understood.") }
+    let name = webapp.param(req, 0)
+    let what = webapp.param(req, 1)
+    if route == CHECK_COMPOSE { return http.Response.json(200, Checks { findings: dockhand.validate(d, env, name, f.content, true)? }) }
+    if route == SAVE_NEW { dockhand.create_stack(d, env, f.name, f.content, f.extra)? }
+    else if route == SAVE_ADOPT { dockhand.adopt(d, env, dockhand.Found { name: f.name.clone(), path: f.path.clone() })? }
+    else if route == SAVE_STACK {
+        if what == "tags" { dockhand.set_stack_tags(d, env, name, f.ids)? }
+        else if what == "compose" || what == "env" {
+            let file = if what == "env" { dockhand.StackFile.Env } else { dockhand.StackFile.Compose }
+            if what == "compose" && f.content.trim().is_empty() { return webapp.error(400, "The compose file is empty.") }
+            dockhand.save_stack_file(d, env, name, file, dockhand.FileText { content: f.content.clone(), hash: f.hash.clone() })?
+            return http.Response.json(200, Saved { hash: dockhand.stack_file(d, env, name, file)?.hash })
+        } else { return webapp.error(404, "Not Found") }
+    } else {
+        let id = find(d, env, name)?.id
+        if route == RUN { return http.Response.json(200, run_command(d, env, id, f)?) }
+        if !names_something(f.path) { return webapp.error(400, "That path cannot be used.") }
+        if what == "file" { dockhand.write_file(d, env, id, f.path, f.content)? }
+        else if what == "create" { dockhand.create_file(d, env, id, f.path, f.kind == "directory")? }
+        else if what == "remove" { dockhand.delete_file(d, env, id, f.path)? }
+        else { return webapp.error(404, "Not Found") }
+    }
+    http.Response.json(200, Saved {})
+}
+
+priv fn job_reply(jobs: std.sync.Shared<std.sync.Mutex<Jobs>>, id: str) -> http.Response {
+    let n = (try std.num.parse_u64(id)).ok() ?? 0
+    let state = std.sync.Shared.with_mutex(jobs) { mut j => j.state(n) }
+    let .Some(s) = state else { return webapp.error(404, "This app restarted, so it lost track. Dockhand may have carried on.") }
+    let phase = match s.0 { .Waiting => "waiting", .Running => "running", .Done => "done", .Failed => "failed" }
+    http.Response.json(200, JobReply { phase, message: s.1.clone() }).with_header("Cache-Control", "no-store")
+}
+
+/// Turns strangers away before their request's body is read.
+priv layer Door(s: Settings): webapp.Gate needs { std.sys.Clock } {
+    fn refuse(route: u32, req: http.Request) -> Option<http.Response> {
+        if route < DATA || s.auth.logged_in(req, now_s()) { return .None }
+        .Some(webapp.error(401, "Log in again."))
+    }
+}
+
+priv struct Settings { dock: dockhand.Config, auth: webauth.Auth, public_url: str }
+
+priv fn log_in(s: Settings, guesses: std.sync.Shared<std.sync.Mutex<webauth.Throttle>>, req: http.Request) -> http.Response needs { std.sys.Clock } {
+    let now = now_s()
+    let password = webapp.form(req, "password")
+    // Checked inside the lock: a check needs 19 MiB, and one at a time is enough for one person.
+    let (may, right) = std.sync.Shared.with_mutex(guesses) { mut t =>
+        let may = t.take(now)
+        let right = may && s.auth.password_ok(password)
+        if right { t.reset() }
+        (may, right)
+    }
+    if !may { return http.Response.html(429, login_page("Too many wrong passwords. Try again in 10 minutes.")) }
+    if !right { return http.Response.html(401, login_page("Wrong password.")) }
+    webapp.see_other("/").with_header("Set-Cookie", s.auth.login_cookie(now))
+}
+
+/// Pages that can hold passwords stay uncompressed: the size of a compressed page can give hints about its text.
+priv fn secret(route: u32) -> bool { route == STACK_COMPOSE || route == STACK_ENV || route == FILE || route == INSPECT }
+
+priv layer Site(s: Settings, guesses: std.sync.Shared<std.sync.Mutex<webauth.Throttle>>, running: std.sync.Shared<std.sync.Atomic<u64>>, jobs: std.sync.Shared<std.sync.Mutex<Jobs>>, bell: std.sync.Shared<std.sync.Channel<u64>>): http.WorkerHandler
+    needs { http.Client, std.sys.Clock, std.tasks.Tasks }
+{
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let r = respond(s, guesses, running, jobs, bell, meta.route_id, req)
+        http.Outcome.Reply(webapp.harden(if secret(meta.route_id) { r } else { webapp.slim(req, r) }))
+    }
+}
+
+priv fn respond(s: Settings, guesses: std.sync.Shared<std.sync.Mutex<webauth.Throttle>>, running: std.sync.Shared<std.sync.Atomic<u64>>, jobs: std.sync.Shared<std.sync.Mutex<Jobs>>, bell: std.sync.Shared<std.sync.Channel<u64>>, route: u32, req: http.Request) -> http.Response
+    needs { http.Client, std.sys.Clock, std.tasks.Tasks }
+{
+    if !webauth.host_allowed(req.header("Host") ?? "", s.public_url) { return webapp.error(421, "Open this app at ${s.public_url}, the address in PUBLIC_URL.") }
+    if webauth.cross_site_write(req, s.public_url) { return webapp.error(403, "This request came from another site.") }
+    let file = public_file(req, route, webapp.param(req, 0))
+    if file is .Some(_) { return file.unwrap_or(webapp.error(404, "Not Found")) }
+    let inside = s.auth.logged_in(req, now_s())
+    // Over https the cookie is for that address only. A form at http://IP:PORT would send the password in the clear for nothing.
+    if route == LOGIN_PAGE && s.auth.secure && !webauth.is_public_host(req.header("Host") ?? "", s.public_url) { return webapp.error(421, "Open this app at ${s.public_url}, the address in PUBLIC_URL.") }
+    if route == LOGIN_PAGE { return if inside { webapp.see_other("/") } else { page(login_page("")) } }
+    if route == LOGIN { return log_in(s, guesses, req) }
+    if route == LOGOUT { return webapp.see_other("/login").with_header("Set-Cookie", s.auth.logout_cookie()) }
+    if !inside { return if route >= DATA { webapp.error(401, "Log in again.") } else { webapp.see_other("/login") } }
+    if route == JOB { return job_reply(jobs, webapp.param(req, 0)) }
+    let env = webapp.query(req, "env")
+    if route >= DO_CONTAINER && env.is_empty() { return webapp.error(400, "No environment given.") }
+    if route >= DO_CONTAINER && route <= DO_CHECK {
+        let work = try { work_for(s.dock, env, route, req)? } catch { e => return webapp.error(502, e.describe()) }
+        let .Some(w) = work else { return webapp.error(404, "Not Found") }
+        let id = std.sync.Shared.with_mutex(jobs) { mut j => j.add(env, w) }
+        let .Some(n) = id else { return webapp.error(409, "Something is already running there. Wait for it to finish.") }
+        std.sync.Shared.with(bell) { (b: std.sync.Channel<u64>) -> () => { let _ = b.try_send(n) } }
+        return http.Response.json(202, Accepted { id: n })
+    }
+    if route >= SAVE_STACK {
+        let before: u64 = if route == RUN { std.sync.Shared.with(running) { (a: std.sync.Atomic<u64>) -> u64 => a.fetch_add(1, std.sync.Ordering.AcqRel) } } else { 0 }
+        let reply = if before >= RUN_SLOTS { webapp.error(503, "Other commands are still running.") }
+            else { try { save(s.dock, env, route, req)? } catch { e => webapp.error(502, e.describe()) } }
+        if route == RUN { let _ = std.sync.Shared.with(running) { (a: std.sync.Atomic<u64>) -> u64 => a.fetch_sub(1, std.sync.Ordering.AcqRel) } }
+        return reply
+    }
+    try { show(s.dock, route, req)? } catch {
+        e => if route >= DATA { webapp.error(502, e.describe()) }
+            else { http.Response.html(502, problem_page(e.describe(), env)).with_header("Cache-Control", "no-store") },
+    }
+}
+
+priv fn env_or(key: str, other: str) -> str needs { std.sys.Env } { (std.sys.Env.var(key) ?? other).trim() }
+
+priv fn port() -> u16 needs { std.sys.Env } {
+    let n = (try std.num.parse_u64(env_or("PORT", "8080"))).ok() ?? 8080
+    if n == 0 || n > 65535 { 8080 } else { n.to_u16() }
+}
+
+priv fn is_web(url: str) -> bool { url.starts_with("http://") || url.starts_with("https://") }
+
+priv fn fault(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodhand: $message")
+    1u8
+}
+
+priv fn serve_command() -> u8 needs { std.sys.Host, http.Client, http.HostLookup, std.tasks.Tasks } {
+    let url = env_or("DOCKHAND_URL", "")
+    let public_url = env_or("PUBLIC_URL", "")
+    if !is_web(url) { return fault("set DOCKHAND_URL, for example http://dockhand:3000") }
+    if !is_web(public_url) { return fault("set PUBLIC_URL to the address you open on your phone, for example https://dock.example.net") }
+    while url.ends_with("/") { url = std.text.from_utf8_lossy(url[0..url.len() - 1]) }
+    let made = webauth.Auth.new("bloodhand", std.sys.Env.var("APP_PASSWORD") ?? "", public_url.starts_with("https://"))
+    let .Some(auth) = made else { return fault("set APP_PASSWORD to a password of 12 characters or more") }
+    let s = Settings { dock: dockhand.Config { base_url: url, token: env_or("DOCKHAND_TOKEN", "") }, auth, public_url }
+    let watched = try webapp.watch_signals()
+    let .Ok(signals) = move watched else { return fault("cannot watch for SIGINT and SIGTERM") }
+    let guesses = std.sync.Shared.new_mutex(webauth.Throttle.new())
+    let running = std.sync.Shared.new_atomic<u64>(0)
+    std.sys.Stdio.eprintln("bloodhand: serving on port ${port()} for ${s.public_url}")
+    let jobs = std.sync.Shared.new_mutex(Jobs.new())
+    let bell = std.sync.Shared.new(std.sync.Channel.new<u64>(0))
+    scope {
+        let one = fork { work_forever(s.dock, jobs, bell) }
+        let two = fork { work_forever(s.dock, jobs, bell) }
+        let three = fork { work_forever(s.dock, jobs, bell) }
+        let code: u8 = provide { Site(s, guesses, running, jobs, bell), Door(s) } {
+            try {
+                webapp.serve(port(), routes(), webapp.Limits {}, move signals)?
+                0u8
+            } catch { webapp.ServeError { message } => fault(message) }
+        }
+        // The runners never end by themselves. Dockhand finishes what it was asked to do.
+        std.sys.Process.exit(code)
+        one.join_ok()
+        two.join_ok()
+        three.join_ok()
+    }
+    std.sync.Shared.release_atomic(move running)
+    std.sync.Shared.release_mutex(move guesses)
+    std.sync.Shared.release_mutex(move jobs)
+    std.sync.Shared.release_with(move bell) { move b => std.sync.Channel.release(move b) }
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), std.tasks.PoolTasks } {
+        if (args.get_cloned(0) ?? "") == "--health" { return if webapp.healthy(port()) { 0u8 } else { 1u8 } }
+        serve_command()
+    }
+}

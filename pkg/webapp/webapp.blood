@@ -1,0 +1,169 @@
+/// What a small self-hosted web app needs around its pages: a server with a worker pool, request
+/// helpers, security headers, and the files that let phones install it. The server is adapted from Venna.
+namespace webapp
+
+pub struct Route {
+    pub method: http.Method
+    pub path: str
+    pub id: u32
+    /// A fixed JSON reply that needs no worker, for health checks. "" runs the route on a worker.
+    pub inline_json: str = ""
+    /// The longest body the route takes, in bytes.
+    pub max_body: u64 = 1_048_576
+}
+
+/// Looks at a request before its body is read, so that strangers cannot fill memory or keep the workers busy.
+/// Runs on the server's own thread: only quick checks belong here.
+pub service Gate {
+    /// The reply that ends the request, or `.None` to let it through.
+    fn refuse(route: u32, req: http.Request) -> Option<http.Response>;
+}
+
+pub struct Limits {
+    pub workers: u64 = 8
+    pub max_conns: u64 = 64
+    pub max_response_bytes: u64 = 33_554_432
+}
+
+@derive(Eq, Show)
+pub struct ServeError { pub message: str }
+
+@derive(std.Json)
+priv struct Detail { detail: str }
+
+/// `{"detail": message}` with `status`.
+pub fn error(status: u16, message: str) -> http.Response {
+    http.Response.json(status, Detail { detail: message.clone() })
+}
+
+pub fn see_other(to: str) -> http.Response { http.Response.empty(303).with_header("Location", to) }
+
+/// The decoded query parameter `key`, or "".
+pub fn query(req: http.Request, key: str) -> str {
+    (try std.url.query_param(std.text.from_utf8_lossy(req.query()), key)).ok() ?? ""
+}
+
+/// The decoded field `key` of a posted form, or "".
+pub fn form(req: http.Request, key: str) -> str {
+    (try std.url.query_param(std.text.from_utf8_lossy(req.body_bytes()), key)).ok() ?? ""
+}
+
+/// The decoded path parameter at `idx`, or "".
+pub fn param(req: http.Request, idx: u64) -> str {
+    let raw = req.param(idx) ?? ""
+    let out = ""
+    std.url.decode_segment(raw, mut out) catch { _ => return "" }
+    out
+}
+
+/// Scripts, styles and pictures only from the app itself; no inline script; no framing.
+pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+pub fn harden(move r: http.Response) -> http.Response {
+    r.with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("Content-Security-Policy", CSP)
+}
+
+/// Makes a reply smaller for a browser that takes gzip, and empty when the browser says (`If-None-Match`)
+/// that it has the same one. Give it every reply last; it leaves pictures and short replies alone.
+pub fn slim(req: http.Request, move r: http.Response) -> http.Response {
+    if r.status != 200 || !(r.body is .Text(_)) || r.body.as_bytes().len() < 1_000 { return r }
+    let tag = "W/\"${std.enc.hex_str(std.hash.blake3(r.body.as_bytes())[0..8])}\""
+    r = r.with_header("ETag", tag)
+    if (req.header("If-None-Match") ?? "") == tag {
+        r.status = 304
+        r.body = http.Body.Empty
+        return r
+    }
+    if !(req.header("Accept-Encoding") ?? "").contains("gzip") { return r }
+    let small = std.compress.gzip.compress(r.body.as_bytes())
+    r.body = http.Body.Bytes(move small)
+    r.with_header("Content-Encoding", "gzip").with_header("Vary", "Accept-Encoding")
+}
+
+/// A short name for a file's exact content, for its address: `/app.css?v=...`.
+pub fn version(content: str) -> str { std.enc.hex_str(std.hash.blake3(std.bytes.of_str(content))[0..6]) }
+
+/// Lets the browser keep a file for good when it asked for exactly this version of it.
+pub fn keep(req: http.Request, move r: http.Response, version: str) -> http.Response {
+    if query(req, "v") != version { return r }
+    r.with_header("Cache-Control", "public, max-age=31536000, immutable")
+}
+
+priv layer Dispatch(routes: Vec<Route>): http.Exchange needs { Gate } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for r in routes {
+            let plan = if r.inline_json.is_empty() { http.BodyPlan.Worker { max_bytes: .Some(r.max_body) } } else { http.BodyPlan.Discard }
+            b.add_with_plan(r.method, r.path, r.id, plan)?
+        }
+    }
+
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if meta.route_id == http.NO_ROUTE { return http.ExchangeHeadVerdict.Proceed }
+        match Gate.refuse(meta.route_id, req) {
+            .Some(r) => http.ExchangeHeadVerdict.Reply(harden(r)),
+            .None => http.ExchangeHeadVerdict.Proceed,
+        }
+    }
+
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        for r in routes {
+            if r.id == meta.route_id && !r.inline_json.is_empty() {
+                return http.Outcome.Reply(http.Response.text(200, r.inline_json.clone()).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+            }
+        }
+        http.Outcome.Reply(error(meta.match_status, if meta.match_status == 405 { "Method Not Allowed" } else { "Not Found" }))
+    }
+}
+
+/// Starts watching for SIGINT and SIGTERM. Call it before starting any task.
+pub fn watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { ServeError } {
+    std.sys.Signals.open([.Int, .Term]) catch { e => fail ServeError { message: "cannot watch signals: ${e.kind}" } }
+}
+
+/// Serves `routes` on every interface until a signal arrives. Requests go to the `http.WorkerHandler`.
+pub fn serve(port: u16, routes: Vec<Route>, limits: Limits, move signals: std.sys.SignalWatcher)
+    needs { http.WorkerHandler, Gate, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks } fails { ServeError }
+{
+    defer close_signals(move signals)
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: limits.workers, max_response_bytes: limits.max_response_bytes }) catch {
+        _ => fail ServeError { message: "cannot start ${limits.workers} workers on this host" },
+    }
+    defer pool.release()
+    let conn = http.Config { max_chunked_wire: 1_114_112, idle_ms: 30_000, read_progress_ms: 5_000 }
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.ANY_ADDR, port, max_conns: limits.max_conns, config: conn }) catch {
+        e => fail ServeError { message: "cannot listen on port $port: ${e.kind}" },
+    }
+    defer handle.release()
+    let fault: str = provide { http.SseHub.None } {
+        scope {
+            let workers = fork { pool.run() }
+            defer pool.close()
+            let ended: str = provide { http.WorkerLane.FromPool(pool), Dispatch(routes), http.Ticker.None, http.PipeLane.None } {
+                try {
+                    server.run_on_signals(signals)?
+                    ""
+                } catch {
+                    std.sys.IoError { kind, .. } => "$kind",
+                    _ => "two routes conflict",
+                }
+            }
+            pool.close()
+            workers.join_ok()
+            ended
+        }
+    }
+    if fault.len() > 0 { fail ServeError { message: "the server stopped: $fault" } }
+}
+
+priv fn close_signals(move w: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let _ = try std.sys.Signals.close(move w)
+}
+
+/// Whether the server on this machine answers `/health`, for images without curl.
+pub fn healthy(port: u16) -> bool needs { http.Client } {
+    let req = http.ClientRequest.get("http://127.0.0.1:$port/health").with_timeout(http.ClientTimeout { total_ms: 4_000 })
+    let resp = http.Client.execute(req) catch { _ => return false }
+    resp.status == 200
+}

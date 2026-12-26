@@ -1,0 +1,79 @@
+namespace dockhand
+
+test "containers: null fields, leading slash, sorted by name" {
+    let got = parse_containers(r#"[{"id":"b2","name":"/web","image":null,"state":"Running","status":"Up 2 hours"},{"id":"a1","name":"db","image":"postgres:16","state":"exited","status":"Exited (0)"}]"#)?
+    assert got.len() == 2
+    assert got[0].name == "db"
+    assert got[1] == Container { id: "b2", name: "web", image: "", state: "running", status: "Up 2 hours" }
+}
+
+test "a reply that is not a list is an error, not an empty list" {
+    assert (try parse_containers(r#"{"ok":true}"#)).is_err()
+    assert (try parse_containers("<html>login</html>")).is_err()
+}
+
+test "environments: numeric ids" {
+    assert parse_environments(r#"[{"id":3,"name":"truenas"}]"#)? == [Environment { id: "3", name: "truenas" }]
+}
+
+test "updates: only real image updates" {
+    let got = parse_updates(r#"{"pendingUpdates":[{"containerId":"a","containerName":"web","hasImageUpdate":true},{"containerId":"b","hasImageUpdate":false},{"containerId":"c"},{"containerId":"d","hasImageUpdate":false,"releaseAgeRemainingHours":12}]}"#)?
+    assert got.len() == 3
+    assert got[2].wait_hours == 12
+    assert got[0].name == "web"
+    assert got[1].name == "c"
+}
+
+test "stacks: counts running containers" {
+    let got = parse_stacks(r#"[{"name":"web","status":"partial","containers":["a","b"],"containerDetails":[{"id":"a","state":"running"},{"id":"b","state":"exited"}]}]"#)?
+    assert got[0].running == 1 && got[0].total == 2
+    assert got[0].containers[1].state == "exited"
+}
+
+test "logs: colours go, text and UTF-8 stay" {
+    assert parse_logs("{\"logs\":\"\\u001b[31mfeil\\u001b[0m é\\r\\nok\"}") == "feil é\nok"
+    assert parse_logs("plain\nlines") == "plain\nlines"
+}
+
+test "failures inside a 200" {
+    assert reports_failure(r#"{"success":false,"error":"no such stack"}"#)
+    assert !reports_failure(r#"{"success":true}"#)
+    assert !reports_failure("")
+    assert message_in(r#"{"error":"no such stack"}"#) == "no such stack"
+}
+
+test "names cannot leave their place in the address" {
+    assert !esc("../x?y=1&z").contains("/")
+    assert !esc("a?b&c").contains("&")
+    assert (try segment("..")).is_err()
+    assert (try segment("")).is_err()
+    assert ContainerAction.parse("remove") is .None
+}
+
+test "inspect: ports once per address family, networks, mounts" {
+    let f = parse_facts(r#"{"State":{"StartedAt":"2026-12-24T10:00:00Z"},"HostConfig":{"RestartPolicy":{"Name":"unless-stopped"}},"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"6875"},{"HostIp":"::","HostPort":"6875"}],"443/tcp":null},"Networks":{"book_default":{"IPAddress":"172.20.0.6"}}},"Mounts":[{"Source":"/mnt/a","Destination":"/config","RW":false}]}"#)
+    assert f.ports == ["6875 to 80/tcp"]
+    assert f.networks == ["book_default 172.20.0.6"]
+    assert f.mounts == ["/mnt/a to /config (read-only)"]
+    assert f.restart == "unless-stopped"
+}
+
+test "update results: one failure is a failure" {
+    assert failed_updates(r#"{"success":true,"results":[{"containerName":"a","success":true},{"containerName":"b","success":false,"error":"pull denied"}]}"#) == "b: pull denied"
+    assert failed_updates(r#"{"results":[{"containerName":"a","success":true}]}"#) == ""
+}
+
+test "stack tags, files, entries, command result" {
+    assert parse_stack_tags(r#"{"web \"x\"":[3,7]}"#) == [("web \"x\"", ["3", "7"])]
+    assert parse_file(r#"{"content":"a: 1\n","hash":"h1"}"#)? == FileText { content: "a: 1\n", hash: "h1" }
+    let e = parse_entries(r#"{"entries":[{"name":"b.txt","type":"file","size":12},{"name":"etc","type":"directory"}]}"#)?
+    assert e[0].is_dir && e[1].size == "12"
+    assert parse_run(r#"{"stdout":"hi\n","stderr":"","exitCode":3}"#)?.exit_code == 3
+    assert parse_stats(r#"[{"name":"a","stack":null,"cpuPercent":1.5,"memoryUsage":100,"memoryLimit":200}]"#)?[0].cpu == 1.5
+}
+
+test "an error instead of a file is not an empty file" {
+    assert (try parse_file("{\"success\":false,\"error\":\"no access\"}")).ok() is .None
+    let f = (try parse_file("{\"content\":null}")).ok()
+    assert f is .Some(_)
+}

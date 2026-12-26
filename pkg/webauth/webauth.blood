@@ -1,0 +1,145 @@
+/// Single-user login for small self-hosted web apps: one password, signed session cookies, a limit on
+/// guesses, and checks against other sites' requests. Nothing is stored: the signing key comes from
+/// the password, so changing the password ends every session. Adapted from Venna's security.blood.
+namespace webauth
+
+/// `app` separates apps that share a password, and names the cookie.
+pub struct Auth {
+    pub app: str
+    priv key: str
+    pub session_seconds: i64 = 2_592_000
+    pub secure: bool = true
+}
+
+priv fn derive_key(app: str, password: str) -> str {
+    let salt = std.crypto.hmac_sha256(std.bytes.of_str("webauth-v1"), std.bytes.of_str(app))
+    let tag = (try std.crypto.argon2id(std.bytes.of_str(password), salt[0..16], 19_456, 2, 1u32, 32)).ok() ?? []
+    std.enc.hex_str(tag)
+}
+
+/// `.None` when the password is too short to protect anything (under 12 characters) or too long.
+/// `secure` limits the cookie to https: set it when the app is reached over https.
+pub fn Auth.new(app: str, password: str, secure: bool) -> Option<Auth> {
+    if password.len() < 12 || password.len() > 1024 { return .None }
+    let key = derive_key(app, password)
+    if key.is_empty() { return .None }
+    .Some(Auth { app: app.clone(), key, secure })
+}
+
+pub fn Auth.password_ok(a: Auth, password: str) -> bool {
+    if password.len() > 1024 { return false }
+    let key = derive_key(a.app, password)
+    !key.is_empty() && std.crypto.ct_eq(key, a.key)
+}
+
+priv fn mac(a: Auth, issued: i64) -> str {
+    let m = std.crypto.hmac_sha256(std.bytes.of_str(a.key), std.bytes.of_str("session:$issued"))
+    std.enc.hex_str(m[0..32])
+}
+
+/// A session starting at `now` (unix seconds): `<issued>.<mac>`.
+pub fn Auth.session(a: Auth, now: i64) -> str { "$now.${mac(a, now)}" }
+
+pub fn Auth.session_ok(a: Auth, value: str, now: i64) -> bool {
+    let dot = (try value.find(".")).ok() ?? 0
+    if dot == 0 || a.key.is_empty() { return false }
+    let issued = (try std.num.parse_i64(value[0..dot])).ok() ?? 0
+    if issued <= 0 || issued > now + 300 || now - issued > a.session_seconds { return false }
+    std.crypto.ct_eq(std.text.from_utf8_lossy(value[dot + 1..value.len()]), mac(a, issued))
+}
+
+/// Over https the name starts with `__Host-`: then browsers accept the cookie only from this exact host, so a
+/// page on another subdomain cannot replace it.
+priv fn cookie_name(a: Auth) -> str { if a.secure { "__Host-${a.app}_session" } else { "${a.app}_session" } }
+
+priv fn cookie(a: Auth, value: str, age: i64) -> str {
+    "${cookie_name(a)}=$value; Path=/; HttpOnly; SameSite=Lax; Max-Age=$age${if a.secure { "; Secure" } else { "" }}"
+}
+
+/// `Set-Cookie` values.
+pub fn Auth.login_cookie(a: Auth, now: i64) -> str { cookie(a, a.session(now), a.session_seconds) }
+pub fn Auth.logout_cookie(a: Auth) -> str { cookie(a, "", 0) }
+
+pub fn Auth.logged_in(a: Auth, req: http.Request, now: i64) -> bool {
+    a.session_ok(cookie_value(req.header("Cookie") ?? "", cookie_name(a)), now)
+}
+
+/// The value of cookie `name` in a `Cookie` header, or "".
+pub fn cookie_value(header: str, name: str) -> str {
+    for part in header.split(";") {
+        let p = part.trim()
+        if p.starts_with("$name=") { return std.text.from_utf8_lossy(p[name.len() + 1..p.len()]) }
+    }
+    ""
+}
+
+// ---- guessing ----
+
+/// Counts wrong passwords: 10 within 10 minutes pause new logins. Sessions keep working.
+/// Keep one in a `Shared<Mutex<Throttle>>`.
+@derive(Eq, Show)
+pub struct Throttle { priv count: u64 = 0, priv since: i64 = 0 }
+
+pub fn Throttle.new() -> Throttle { Throttle {} }
+
+/// Takes one attempt before the password is checked, so parallel guesses count too.
+pub fn Throttle.take(mut t: Throttle, now: i64) -> bool {
+    // A clock that was set back must not keep the pause going.
+    if now - t.since >= 600 || now < t.since {
+        t.count = 0
+        t.since = now
+    }
+    if t.count >= 10 { return false }
+    t.count = t.count + 1
+    true
+}
+
+/// Call after a right password.
+pub fn Throttle.reset(mut t: Throttle) { t.count = 0 }
+
+// ---- other sites ----
+
+/// `host[:port]` of `http(s)://host[:port]/...`, or "".
+pub fn url_host(url: str) -> str {
+    let at: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return "" }
+    let rest = std.text.from_utf8_lossy(url[at..url.len()])
+    let end = (try rest.find("/")).ok() ?? rest.len()
+    std.text.ascii_lower_str(std.text.from_utf8_lossy(rest[0..end]))
+}
+
+/// A request that changes something but comes from another site's page.
+pub fn cross_site_write(req: http.Request, public_url: str) -> bool {
+    if req.method() is .Get || req.method() is .Head { return false }
+    foreign(req.header("Sec-Fetch-Site") ?? "", req.header("Origin") ?? "", req.header("Host") ?? "", public_url)
+}
+
+priv fn foreign(site: str, origin: str, host: str, public_url: str) -> bool {
+    if !site.is_empty() { return site != "same-origin" && site != "none" }
+    if origin.is_empty() { return false }
+    let o = url_host(origin)
+    o.is_empty() || (o != host && o != url_host(public_url))
+}
+
+/// Whether the request names this app's own address. A page whose name was pointed at a private address
+/// (DNS rebinding) sends its own name and is refused. IP addresses and localhost are fine.
+pub fn host_allowed(host_header: str, public_url: str) -> bool {
+    let h = without_port(std.text.ascii_lower_str(host_header.trim()))
+    if h.is_empty() { return false }
+    if h == without_port(url_host(public_url)) || h == "localhost" || h.starts_with("[") { return true }
+    for i in 0..h.len() {
+        let c = h.byte(i)
+        if !((c >= 48u8 && c <= 57u8) || c == 46u8) { return false }
+    }
+    true
+}
+
+/// Whether the request names the host in `public_url`, and not an IP address or localhost.
+pub fn is_public_host(host_header: str, public_url: str) -> bool {
+    without_port(std.text.ascii_lower_str(host_header.trim())) == without_port(url_host(public_url))
+}
+
+priv fn without_port(authority: str) -> str {
+    if authority.starts_with("[") { return authority.clone() }
+    let colon = (try authority.find(":")).ok() ?? authority.len()
+    std.text.from_utf8_lossy(authority[0..colon])
+}

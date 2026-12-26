@@ -1,0 +1,123 @@
+/// Changes run here in the background, so a locked phone or a proxy time-out does not matter: the page
+/// gets a number at once and asks how it went.
+namespace app
+
+/// One change, checked when it was accepted. This is the complete list of what runs in the background.
+pub enum Work {
+    Container { name: str, action: dockhand.ContainerAction },
+    Update { names: Vec<str> },
+    Stack { name: str, action: dockhand.StackAction },
+    Deploy { name: str },
+    Recreate { name: str },
+    Down { name: str },
+    Delete { name: str, volumes: bool, files: bool },
+    CheckUpdates,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Waiting, Running, Done, Failed }
+
+pub struct Job { pub id: u64, pub env: str, pub work: Work, pub phase: Phase = Phase.Waiting, pub message: str = "" }
+
+/// Every job of this run of the program; old finished ones are dropped.
+pub struct Jobs { priv next: u64 = 1, priv list: Vec<Job> = [] }
+
+pub fn Jobs.new() -> Jobs { Jobs {} }
+
+/// What a job works on; two jobs on the same thing would get in each other's way.
+priv fn targets(w: Work) -> Vec<str> {
+    match w {
+        .Container { name, .. } => ["c/$name"],
+        .Update { names } => ["c/$n" for n in names],
+        .Stack { name, .. } => ["s/$name"],
+        .Deploy { name } => ["s/$name"],
+        .Recreate { name } => ["s/$name"],
+        .Down { name } => ["s/$name"],
+        .Delete { name, .. } => ["s/$name"],
+        .CheckUpdates => ["check"],
+    }
+}
+
+/// The new job's number, or `.None` while another job works on the same thing.
+pub fn Jobs.add(mut j: Jobs, env: str, work: Work) -> Option<u64> {
+    let mine = targets(work)
+    for old in j.list {
+        if (old.phase is .Waiting || old.phase is .Running) && old.env == env {
+            for t in targets(old.work) { if mine.contains(t) { return .None } }
+        }
+    }
+    let keep: Vec<Job> = []
+    let spare = if j.list.len() > 60 { j.list.len() - 60 } else { 0 }
+    for old in j.list {
+        if spare > 0 && (old.phase is .Done || old.phase is .Failed) { spare = spare - 1 } else { keep.push(old.clone()) }
+    }
+    let id = j.next
+    keep.push(Job { id, env: env.clone(), work: work.clone() })
+    j.list = keep
+    j.next = id + 1
+    .Some(id)
+}
+
+/// The next waiting job, now marked as running.
+pub fn Jobs.take(mut j: Jobs) -> Option<Job> {
+    for i in 0..j.list.len() {
+        if j.list[i].phase is .Waiting {
+            j.list[i].phase = Phase.Running
+            return .Some(j.list[i].clone())
+        }
+    }
+    .None
+}
+
+/// `problem` is "" when the job worked.
+pub fn Jobs.finish(mut j: Jobs, id: u64, problem: str) {
+    for i in 0..j.list.len() {
+        if j.list[i].id == id {
+            j.list[i].phase = if problem.is_empty() { Phase.Done } else { Phase.Failed }
+            j.list[i].message = problem.clone()
+        }
+    }
+}
+
+pub fn Jobs.state(j: Jobs, id: u64) -> Option<(Phase, str)> {
+    for x in j.list { if x.id == id { return .Some((x.phase, x.message.clone())) } }
+    .None
+}
+
+/// Containers are addressed by name, because updating one gives it a new id.
+pub fn find(d: dockhand.Config, env: str, name: str) -> dockhand.Container needs { http.Client } fails { dockhand.Error } {
+    for c in move dockhand.containers(d, env)? { if c.name == name { return c } }
+    fail dockhand.Error.Refused { status: 404, message: "There is no container named $name." }
+}
+
+priv fn perform(d: dockhand.Config, env: str, w: Work) needs { http.Client } fails { dockhand.Error } {
+    match w {
+        .Container { name, action } => dockhand.container_action(d, env, find(d, env, name)?.id, action)?,
+        .Update { names } => {
+            let ids: Vec<str> = []
+            for c in dockhand.containers(d, env)? { if names.contains(c.name) { ids.push(c.id.clone()) } }
+            if ids.len() != names.len() { fail dockhand.Error.Refused { status: 404, message: "A container to update no longer exists." } }
+            dockhand.update_containers(d, env, ids)?
+        },
+        .Stack { name, action } => dockhand.stack_action(d, env, name, action)?,
+        .Deploy { name } => dockhand.stack_deploy(d, env, name)?,
+        .Recreate { name } => dockhand.stack_recreate(d, env, name)?,
+        .Down { name } => dockhand.stack_down(d, env, name)?,
+        .Delete { name, volumes, files } => dockhand.delete_stack(d, env, name, volumes, files)?,
+        .CheckUpdates => dockhand.check_updates(d, env)?,
+    }
+}
+
+/// Runs waiting jobs one after the other, forever. The program starts a few of these; `bell` gets a number
+/// for every new job, and they sleep until then.
+pub fn work_forever(d: dockhand.Config, jobs: std.sync.Shared<std.sync.Mutex<Jobs>>, bell: std.sync.Shared<std.sync.Channel<u64>>) needs { http.Client, std.tasks.Tasks } {
+    while true {
+        let rung = std.sync.Shared.with(bell) { (b: std.sync.Channel<u64>) -> bool => try { let _ = b.recv()?; true } catch { _ => false } }
+        if !rung { return }
+        let next = std.sync.Shared.with_mutex(jobs) { mut j => j.take() }
+        if next is .Some(job) {
+            let problem = try { perform(d, job.env, job.work)?; "" } catch { e => e.describe() }
+            std.sync.Shared.with_mutex(jobs) { mut j => j.finish(job.id, problem) }
+        }
+    }
+}

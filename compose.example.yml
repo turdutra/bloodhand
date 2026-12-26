@@ -1,0 +1,33 @@
+# BloodHand: a stack next to Dockhand. It keeps no data, so it needs no dataset.
+# Set the variables without a default in the stack's environment in Dockhand.
+services:
+  bloodhand:
+    image: ghcr.io/turdutra/bloodhand:latest
+    container_name: bloodhand
+    restart: unless-stopped
+    environment:
+      # Dockhand's container name and internal port, reached over the shared network below.
+      DOCKHAND_URL: ${DOCKHAND_URL:-http://dockhand:3000}
+      # Dockhand: Profile > API tokens. In the free edition a token can do everything: keep it secret.
+      DOCKHAND_TOKEN: ${DOCKHAND_TOKEN:?}
+      # The password you type on the phone, 12 characters or more. Changing it logs every device out.
+      APP_PASSWORD: ${APP_PASSWORD:?}
+      # The exact https address you open on the phone. Android installs the app only over https.
+      PUBLIC_URL: ${PUBLIC_URL:?}
+    ports:
+      # The address your reverse proxy or Tailscale reaches. Never one that is open to the internet.
+      - "${BLOODHAND_BIND_IP:?}:${BLOODHAND_PORT:-8096}:8080"
+    networks: [dockhand]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 100
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+networks:
+  dockhand:
+    # The Docker network Dockhand's container is on.
+    name: ${DOCKHAND_NETWORK:?}
+    external: true

@@ -1,0 +1,64 @@
+/// Installing the app on a phone: manifest, service worker and icon replies. Serve all of these without
+/// a login: browsers fetch them without cookies.
+namespace webapp
+
+/// An icon file the app serves. `purpose` is any, maskable or monochrome.
+@derive(std.Json)
+pub struct Icon { pub src: str, pub sizes: str, pub r#type: str = "image/png", pub purpose: str = "any" }
+
+@derive(std.Json)
+pub struct Shortcut { pub name: str, pub url: str }
+
+/// The web app manifest. The field names are the standard's.
+@derive(std.Json)
+pub struct Manifest {
+    pub name: str
+    pub short_name: str
+    pub description: str = ""
+    pub id: str = "/"
+    pub start_url: str = "/"
+    pub scope: str = "/"
+    pub display: str = "standalone"
+    pub background_color: str
+    pub theme_color: str
+    pub icons: Vec<Icon>
+    pub shortcuts: Vec<Shortcut> = []
+}
+
+pub fn Manifest.response(m: Manifest) -> http.Response {
+    http.Response.text(200, std.json.encode(m)).with_content_type("application/manifest+json").with_header("Cache-Control", "public, max-age=3600")
+}
+
+/// A service worker that keeps no pages: old states are misleading in a control panel. Offline it shows
+/// a short message.
+priv const LIVE_WORKER: str = r##"
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  // The page is asked for while this worker still starts, which takes a phone a while.
+  if (self.registration.navigationPreload) await self.registration.navigationPreload.enable();
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch', e => {
+  if (e.request.mode !== 'navigate') return;
+  e.respondWith((async () => (await e.preloadResponse) || fetch(e.request))().catch(() => new Response(
+    '<!doctype html><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Offline</title><h2>Not reachable</h2><p>Check that you are on your network or VPN, then <a href="">try again</a>.</p>',
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
+});
+"##
+
+pub fn live_service_worker() -> http.Response { script(LIVE_WORKER) }
+
+pub fn script(js: str) -> http.Response {
+    http.Response.text(200, js.clone()).with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "no-cache")
+}
+
+pub fn stylesheet(css: str) -> http.Response {
+    http.Response.text(200, css.clone()).with_content_type("text/css; charset=utf-8").with_header("Cache-Control", "no-cache")
+}
+
+/// A PNG kept in the program as base64.
+pub fn png(base64: str) -> http.Response {
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(base64), std.enc.Base64.Standard)).ok() ?? []
+    if bytes.is_empty() { return error(404, "Not Found") }
+    http.Response.bytes(200, move bytes).with_content_type("image/png").with_header("Cache-Control", "public, max-age=604800")
+}

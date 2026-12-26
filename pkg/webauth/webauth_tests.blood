@@ -1,0 +1,59 @@
+namespace webauth
+
+test "password and session" {
+    let made = Auth.new("demo", "correct horse battery", true)
+    let .Some(a) = made else { assert false; return }
+    assert a.password_ok("correct horse battery")
+    assert !a.password_ok("correct horse batterz")
+    assert !a.password_ok("")
+    let s = a.session(1_000_000)
+    assert a.session_ok(s, 1_000_010)
+    assert !a.session_ok(s, 1_000_000 + 2_592_001)
+    assert !a.session_ok("${s}0", 1_000_010)
+    assert !a.session_ok("1000001.${s[8..s.len()]}", 1_000_010)
+    assert !a.session_ok("", 1_000_010)
+    assert a.login_cookie(5).contains("; Secure") && a.login_cookie(5).starts_with("__Host-demo_session=")
+}
+
+test "another password or app does not accept the session" {
+    let one = Auth.new("demo", "correct horse battery", false)
+    let two = Auth.new("demo", "another long password", false)
+    let three = Auth.new("other", "correct horse battery", false)
+    let .Some(a) = one else { assert false; return }
+    let .Some(b) = two else { assert false; return }
+    let .Some(c) = three else { assert false; return }
+    let s = a.session(1_000_000)
+    assert !b.session_ok(s, 1_000_010)
+    assert !c.session_ok(s, 1_000_010)
+}
+
+test "short passwords are refused" { assert Auth.new("demo", "short", true) is .None }
+
+test "ten guesses, then a pause" {
+    let t = Throttle.new()
+    for i in 0..10 { assert t.take(5000) }
+    assert !t.take(5100)
+    assert t.take(5601)
+    for i in 0..9 { assert t.take(5602) }
+    assert !t.take(5603)
+    assert t.take(100)
+}
+
+test "other sites" {
+    let me = "https://dock.example.net"
+    assert foreign("cross-site", "", "dock.example.net", me)
+    assert foreign("same-site", "", "dock.example.net", me)
+    assert !foreign("same-origin", "", "dock.example.net", me)
+    assert foreign("", "https://evil.example", "dock.example.net", me)
+    assert foreign("", "null", "dock.example.net", me)
+    assert !foreign("", "https://dock.example.net", "127.0.0.1:8080", me)
+    assert host_allowed("dock.example.net", me)
+    assert host_allowed("100.65.0.1:8096", me)
+    assert !host_allowed("evil.example", me)
+    assert !host_allowed("", me)
+}
+
+test "cookies" {
+    assert cookie_value("a=1; demo_session=x.y; b=2", "demo_session") == "x.y"
+    assert cookie_value("xdemo_session=1", "demo_session") == ""
+}

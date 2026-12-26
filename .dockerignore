@@ -1,0 +1,8 @@
+.git
+.blood
+**/.blood
+**/.env*
+node_modules
+compose.yml
+bloodhand
+*.md
