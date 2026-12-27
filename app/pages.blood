@@ -1,4 +1,4 @@
-/// The pages. Every value from Dockhand is escaped by `http.HtmlBuf`.
+/// The pages. Every value from Dockhand is escaped by `html.Buffer`.
 namespace app
 
 priv fn esc(s: str) -> str {
@@ -10,69 +10,69 @@ priv fn esc(s: str) -> str {
 /// Which environment a page shows, and the ones to choose from.
 pub struct Place { pub env: str, pub all: Vec<dockhand.Environment> }
 
-priv fn head(mut b: http.HtmlBuf, title: str, env: str) {
-    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><meta name=\"theme-color\" content=\"#900000\"><link rel=\"icon\" type=\"image/png\" href=\"/icons/32.png\"><link rel=\"stylesheet\" href=\"/app.css?v=$CSS_V\"><script src=\"/theme.js?v=$THEME_V\"></script><title>")
+priv fn head(mut b: html.Buffer, title: str, env: str) {
+    b.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><meta name=\"theme-color\" content=\"#900000\"><link rel=\"icon\" type=\"image/png\" href=\"/icons/32.png\"><link rel=\"stylesheet\" href=\"/app.css?v=$CSS_V\"><script src=\"/theme.js?v=$THEME_V\"></script><title>")
     b.text(title)
-    b.raw("</title></head><body")
+    b.raw_trusted("</title></head><body")
     let _ = b.attr("data-env", env)
-    b.raw(">")
+    b.raw_trusted(">")
 }
 
-priv fn foot(mut b: http.HtmlBuf) {
-    b.raw("<div id=\"toast\" role=\"status\" hidden></div><dialog id=\"ask\"><form method=\"dialog\"><p></p><input id=\"answer\" hidden autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"acts\"><button value=\"no\" formnovalidate>Cancel</button><button class=\"key\" value=\"yes\">Yes</button></div></form></dialog><script src=\"/app.js?v=$JS_V\"></script></body></html>")
+priv fn foot(mut b: html.Buffer) {
+    b.raw_trusted("<div id=\"toast\" role=\"status\" hidden></div><dialog id=\"ask\"><form method=\"dialog\"><p></p><input id=\"answer\" hidden autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"acts\"><button value=\"no\" formnovalidate>Cancel</button><button class=\"key\" value=\"yes\">Yes</button></div></form></dialog><script src=\"/app.js?v=$JS_V\"></script></body></html>")
 }
 
-priv fn link(mut b: http.HtmlBuf, class: str, href: str, label: str, here: bool) {
-    b.raw("<a")
+priv fn link(mut b: html.Buffer, class: str, href: str, label: str, here: bool) {
+    b.raw_trusted("<a")
     if !class.is_empty() { let _ = b.attr("class", class) }
     let _ = b.attr_url("href", href)
-    if here { b.raw(" aria-current=\"page\"") }
-    b.raw(">")
+    if here { b.raw_trusted(" aria-current=\"page\"") }
+    b.raw_trusted(">")
     b.text(label)
-    b.raw("</a>")
+    b.raw_trusted("</a>")
 }
 
 /// A page below the start page: back link, title, and its sections.
-priv fn top(mut b: http.HtmlBuf, title: str, env: str, back: str, back_label: str, sections: [(str, str)], here: str) {
+priv fn top(mut b: html.Buffer, title: str, env: str, back: str, back_label: str, sections: [(str, str)], here: str) {
     head(mut b, title, env)
-    b.raw("<header><a class=\"back\"")
+    b.raw_trusted("<header><a class=\"back\"")
     let _ = b.attr("aria-label", back_label)
     let _ = b.attr_url("href", back)
-    b.raw("><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M15 5l-7 7 7 7\"/></svg></a><h1>")
+    b.raw_trusted("><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M15 5l-7 7 7 7\"/></svg></a><h1>")
     b.text(title)
-    b.raw("</h1></header><main>")
+    b.raw_trusted("</h1></header><main>")
     if sections.len() > 0 {
-        b.raw("<nav class=\"chips\" aria-label=\"Sections\">")
+        b.raw_trusted("<nav class=\"chips\" aria-label=\"Sections\">")
         for (label, href) in sections { link(mut b, "", href, label, label == here) }
-        b.raw("</nav>")
+        b.raw_trusted("</nav>")
     }
 }
 
-priv fn end(move b: http.HtmlBuf) -> http.SafeHtml {
-    b.raw("</main>")
+priv fn end(move b: html.Buffer) -> html.Html {
+    b.raw_trusted("</main>")
     foot(mut b)
     b.finish()
 }
 
 /// A button that starts `path` in the background. `ask` is the question to confirm first, or "".
-priv fn act(mut b: http.HtmlBuf, class: str, label: str, path: str, ask: str, doing: str, done: str) {
-    b.raw("<button type=\"button\"")
+priv fn act(mut b: html.Buffer, class: str, label: str, path: str, ask: str, doing: str, done: str) {
+    b.raw_trusted("<button type=\"button\"")
     if !class.is_empty() { let _ = b.attr("class", class) }
     let _ = b.attr("data-post", path)
     if !ask.is_empty() { let _ = b.attr("data-ask", ask) }
     let _ = b.attr("data-doing", doing)
     let _ = b.attr("data-done", done)
-    b.raw(">")
+    b.raw_trusted(">")
     b.text(label)
-    b.raw("</button>")
+    b.raw_trusted("</button>")
 }
 
-priv fn note(mut b: http.HtmlBuf, class: str, text: str) {
-    b.raw("<div")
+priv fn note(mut b: html.Buffer, class: str, text: str) {
+    b.raw_trusted("<div")
     let _ = b.attr("class", class)
-    b.raw("><p>")
+    b.raw_trusted("><p>")
     b.text(text)
-    b.raw("</p></div>")
+    b.raw_trusted("</p></div>")
 }
 
 /// A warning when stopping `cs` would also stop what this app needs to start them again, or "".
@@ -113,46 +113,46 @@ pub fn updates_in(cs: Vec<dockhand.Container>, updates: Vec<dockhand.Update>) ->
     (ready, held)
 }
 
-priv fn update_tag(mut b: http.HtmlBuf, ready: u64, held: u64) {
-    if ready > 0 { b.raw("<span class=\"tag\">Update</span>") }
-    else if held > 0 { b.raw("<span class=\"tag wait\">Waiting</span>") }
+priv fn update_tag(mut b: html.Buffer, ready: u64, held: u64) {
+    if ready > 0 { b.raw_trusted("<span class=\"tag\">Update</span>") }
+    else if held > 0 { b.raw_trusted("<span class=\"tag wait\">Waiting</span>") }
 }
 
 /// Where the script writes the latest CPU and memory of `key` (s:STACK or c:CONTAINER).
-priv fn stat_slot(mut b: http.HtmlBuf, key: str) {
-    b.raw("<span class=\"stat\"")
+priv fn stat_slot(mut b: html.Buffer, key: str) {
+    b.raw_trusted("<span class=\"stat\"")
     let _ = b.attr("data-stat", key)
-    b.raw("></span>")
+    b.raw_trusted("></span>")
 }
 
-priv fn charts(mut b: http.HtmlBuf, key: str) {
-    b.raw("<div class=\"charts\">")
+priv fn charts(mut b: html.Buffer, key: str) {
+    b.raw_trusted("<div class=\"charts\">")
     for (measure, label) in [("cpu", "CPU"), ("memory", "Memory")] {
-        b.raw("<figure class=\"chart\"")
+        b.raw_trusted("<figure class=\"chart\"")
         let _ = b.attr("data-chart", key)
         let _ = b.attr("data-measure", measure)
-        b.raw("><figcaption><span>")
-        b.raw(label)
-        b.raw("</span><b>–</b></figcaption><svg viewBox=\"0 0 160 48\" preserveAspectRatio=\"none\" role=\"img\"></svg><small>Collecting</small></figure>")
+        b.raw_trusted("><figcaption><span>")
+        b.raw_trusted(label)
+        b.raw_trusted("</span><b>–</b></figcaption><svg viewBox=\"0 0 160 48\" preserveAspectRatio=\"none\" role=\"img\"></svg><small>Collecting</small></figure>")
     }
-    b.raw("</div>")
+    b.raw_trusted("</div>")
 }
 
-priv fn container_row(mut b: http.HtmlBuf, env: str, c: dockhand.Container, updates: Vec<dockhand.Update>) {
-    b.raw("<a class=\"row\"")
+priv fn container_row(mut b: html.Buffer, env: str, c: dockhand.Container, updates: Vec<dockhand.Update>) {
+    b.raw_trusted("<a class=\"row\"")
     let _ = b.attr_url("href", "/c/${esc(c.name)}?env=${esc(env)}&id=${esc(c.id)}")
-    b.raw("><span")
+    b.raw_trusted("><span")
     let _ = b.attr("class", dot_class(c.state, c.status))
-    b.raw("></span><span><b>")
+    b.raw_trusted("></span><span><b>")
     b.text(c.name)
-    b.raw("</b><small>")
+    b.raw_trusted("</b><small>")
     b.text(if c.status.is_empty() { c.state.clone() } else { c.status.clone() })
-    b.raw("</small>")
+    b.raw_trusted("</small>")
     stat_slot(mut b, "c:${c.name}")
-    b.raw("</span>")
+    b.raw_trusted("</span>")
     let (ready, held) = updates_in([c.clone()], updates)
     update_tag(mut b, ready.len(), held)
-    b.raw("</a>")
+    b.raw_trusted("</a>")
 }
 
 // ---- start page ----
@@ -172,32 +172,32 @@ priv fn tags_of(tagged: Vec<(str, Vec<str>)>, name: str) -> Vec<str> {
     []
 }
 
-pub fn home_page(h: Home) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn home_page(h: Home) -> html.Html {
+    let b = html.Buffer.new()
     let env = "?env=${esc(h.place.env)}"
     head(mut b, "BloodHand", h.place.env)
-    b.raw("<header class=\"brand\"><img src=\"/icons/hand.png\" alt=\"\" width=\"34\" height=\"34\"><h1>BloodHand</h1><details class=\"menu\"><summary aria-label=\"Menu\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 5h.01M12 12h.01M12 19h.01\"/></svg></summary><div>")
+    b.raw_trusted("<header class=\"brand\"><img src=\"/icons/hand.png\" alt=\"\" width=\"34\" height=\"34\"><h1>BloodHand</h1><details class=\"menu\"><summary aria-label=\"Menu\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 5h.01M12 12h.01M12 19h.01\"/></svg></summary><div>")
     act(mut b, "", "Check for updates", "/do/check$env", "", "Checking images for updates", "Update check finished")
     link(mut b, "", "/new$env", "New stack", false)
     link(mut b, "", "/adopt$env", "Adopt stacks", false)
-    b.raw("<button type=\"button\" id=\"theme\">Light theme</button><form method=\"post\" action=\"/logout\"><button>Log out</button></form></div></details>")
-    b.raw("</header><main>")
+    b.raw_trusted("<button type=\"button\" id=\"theme\">Light theme</button><form method=\"post\" action=\"/logout\"><button>Log out</button></form></div></details>")
+    b.raw_trusted("</header><main>")
     if h.place.all.len() > 1 {
-        b.raw("<nav class=\"chips\" aria-label=\"Environment\">")
+        b.raw_trusted("<nav class=\"chips\" aria-label=\"Environment\">")
         for e in h.place.all { link(mut b, "", "/?env=${esc(e.id)}", e.name, e.id == h.place.env) }
-        b.raw("</nav>")
+        b.raw_trusted("</nav>")
     }
-    b.raw("<input id=\"q\" type=\"search\" placeholder=\"Search stacks and containers\" aria-label=\"Search stacks and containers\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"chips\" id=\"filters\" role=\"group\" aria-label=\"Show\"><button type=\"button\" data-show=\"all\" aria-pressed=\"true\">All</button><button type=\"button\" data-show=\"problem\">Not running</button><button type=\"button\" data-show=\"update\">Updates</button><button type=\"button\" data-show=\"held\">Waiting</button>")
+    b.raw_trusted("<input id=\"q\" type=\"search\" placeholder=\"Search stacks and containers\" aria-label=\"Search stacks and containers\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"chips\" id=\"filters\" role=\"group\" aria-label=\"Show\"><button type=\"button\" data-show=\"all\" aria-pressed=\"true\">All</button><button type=\"button\" data-show=\"problem\">Not running</button><button type=\"button\" data-show=\"update\">Updates</button><button type=\"button\" data-show=\"held\">Waiting</button>")
     for t in h.tags {
-        b.raw("<button type=\"button\"")
+        b.raw_trusted("<button type=\"button\"")
         let _ = b.attr("data-show", "tag-${t.id}")
-        b.raw(">")
+        b.raw_trusted(">")
         b.text("#${t.name}")
-        b.raw("</button>")
+        b.raw_trusted("</button>")
     }
-    b.raw("</div><div id=\"live\">")
+    b.raw_trusted("</div><div id=\"live\">")
     if h.stacks.is_empty() { note(mut b, "note", "This environment has no stacks.") } else {
-        b.raw("<ul class=\"list\">")
+        b.raw_trusted("<ul class=\"list\">")
         for s in h.stacks {
             let (ready, held) = updates_in(s.containers, h.updates)
             let words: Vec<str> = [s.name.clone()]
@@ -207,56 +207,56 @@ pub fn home_page(h: Home) -> http.SafeHtml {
             if ready.len() > 0 { marks.push("update") }
             if held > 0 { marks.push("held") }
             for t in tags_of(h.tagged, s.name) { marks.push("tag-$t") }
-            b.raw("<li")
+            b.raw_trusted("<li")
             let _ = b.attr("data-find", std.text.join(words, " "))
             let _ = b.attr("data-marks", std.text.join(marks, " "))
-            b.raw("><a class=\"row\"")
+            b.raw_trusted("><a class=\"row\"")
             let _ = b.attr_url("href", "/s/${esc(s.name)}$env")
-            b.raw("><span")
+            b.raw_trusted("><span")
             let _ = b.attr("class", stack_dot(s))
-            b.raw("></span><span><b>")
+            b.raw_trusted("></span><span><b>")
             b.text(s.name)
-            b.raw("</b><small>")
+            b.raw_trusted("</b><small>")
             b.text("${s.running} of ${s.total} running")
-            b.raw("</small>")
+            b.raw_trusted("</small>")
             stat_slot(mut b, "s:${s.name}")
-            b.raw("</span>")
+            b.raw_trusted("</span>")
             update_tag(mut b, ready.len(), held)
-            b.raw("</a></li>")
+            b.raw_trusted("</a></li>")
         }
-        b.raw("</ul>")
+        b.raw_trusted("</ul>")
     }
     if !h.loose.is_empty() {
-        b.raw("<h2>Not in a stack</h2><ul class=\"list\">")
+        b.raw_trusted("<h2>Not in a stack</h2><ul class=\"list\">")
         for c in h.loose {
             let (ready, held) = updates_in([c.clone()], h.updates)
             let marks: Vec<str> = ["all"]
             if dot_class(c.state, c.status) != "dot on" { marks.push("problem") }
             if ready.len() > 0 { marks.push("update") }
             if held > 0 { marks.push("held") }
-            b.raw("<li")
+            b.raw_trusted("<li")
             let _ = b.attr("data-find", c.name)
             let _ = b.attr("data-marks", std.text.join(marks, " "))
-            b.raw(">")
+            b.raw_trusted(">")
             container_row(mut b, h.place.env, c, h.updates)
-            b.raw("</li>")
+            b.raw_trusted("</li>")
         }
-        b.raw("</ul>")
+        b.raw_trusted("</ul>")
     }
-    b.raw("<p id=\"none\" class=\"quiet\" hidden>Nothing matches.</p></div>")
+    b.raw_trusted("<p id=\"none\" class=\"quiet\" hidden>Nothing matches.</p></div>")
     end(move b)
 }
 
 // ---- one stack ----
 
-priv fn stack_top(mut b: http.HtmlBuf, env: str, name: str, here: str) {
+priv fn stack_top(mut b: html.Buffer, env: str, name: str, here: str) {
     let base = "/s/${esc(name)}"
     let q = "?env=${esc(env)}"
     top(mut b, name, env, "/$q", "Back to stacks", [("Overview", "$base$q"), ("Log", "$base/log$q"), ("Compose", "$base/compose$q"), ("Env", "$base/env$q"), ("Deploys", "$base/deploys$q")], here)
 }
 
-pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, tags: Vec<dockhand.Tag>, mine: Vec<str>, dock: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, tags: Vec<dockhand.Tag>, mine: Vec<str>, dock: str) -> html.Html {
+    let b = html.Buffer.new()
     let n = s.name.clone()
     let base = "/do/s/${esc(n)}"
     let q = "?env=${esc(env)}"
@@ -265,7 +265,7 @@ pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, ta
     let risk = if own.is_empty() { "" } else { " $own" }
     if !own.is_empty() { note(mut b, "note bad", own) }
     charts(mut b, "s:$n")
-    b.raw("<div id=\"live\"><div class=\"acts\">")
+    b.raw_trusted("<div id=\"live\"><div class=\"acts\">")
     let (ready, held) = updates_in(s.containers, updates)
     if ready.len() > 0 {
         let what = std.text.join(ready, ", ")
@@ -276,48 +276,48 @@ pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, ta
         act(mut b, "", "Restart", "$base/restart$q", "Restart every container in $n?", "Restarting $n", "$n restarted")
         act(mut b, "stop", "Stop", "$base/stop$q", "Stop every container in $n?$risk", "Stopping $n", "$n stopped")
     } else { act(mut b, "", "Start", "$base/start$q", "", "Starting $n", "$n started") }
-    b.raw("</div>")
-    if held > 0 { b.raw("<p class=\"quiet\">"); b.text("$held held back by Dockhand's minimum image age. You can still update from the container's page."); b.raw("</p>") }
-    b.raw("<ul class=\"list\">")
+    b.raw_trusted("</div>")
+    if held > 0 { b.raw_trusted("<p class=\"quiet\">"); b.text("$held held back by Dockhand's minimum image age. You can still update from the container's page."); b.raw_trusted("</p>") }
+    b.raw_trusted("<ul class=\"list\">")
     for c in s.containers {
-        b.raw("<li>")
+        b.raw_trusted("<li>")
         container_row(mut b, env, c, updates)
-        b.raw("</li>")
+        b.raw_trusted("</li>")
     }
-    b.raw("</ul>")
+    b.raw_trusted("</ul>")
     if s.containers.is_empty() { note(mut b, "note", "This stack has no containers now. Deploy creates them.") }
-    b.raw("</div><details class=\"card\"><summary>More actions</summary><div class=\"acts\">")
+    b.raw_trusted("</div><details class=\"card\"><summary>More actions</summary><div class=\"acts\">")
     act(mut b, "", "Recreate containers", "$base/recreate$q", "Recreate every container in $n?$risk", "Recreating $n", "$n is recreated")
     act(mut b, "stop", "Take down", "$base/down$q", "Take $n down? This removes its containers and networks. Files and volumes stay.$risk", "Taking $n down", "$n is down")
     link(mut b, "btn stop", "/s/${esc(n)}/delete$q", "Delete stack", false)
-    b.raw("</div></details>")
+    b.raw_trusted("</div></details>")
     if !tags.is_empty() {
-        b.raw("<details class=\"card\"><summary>Tags</summary><form")
+        b.raw_trusted("<details class=\"card\"><summary>Tags</summary><form")
         let _ = b.attr("data-save", "/save/s/${esc(n)}/tags$q")
         let _ = b.attr("data-done", "Tags saved")
-        b.raw(">")
+        b.raw_trusted(">")
         for t in tags {
-            b.raw("<label class=\"tick\"><input type=\"checkbox\" name=\"ids\"")
+            b.raw_trusted("<label class=\"tick\"><input type=\"checkbox\" name=\"ids\"")
             let _ = b.attr("value", t.id)
-            if mine.contains(t.id) { b.raw(" checked") }
-            b.raw(">")
+            if mine.contains(t.id) { b.raw_trusted(" checked") }
+            b.raw_trusted(">")
             b.text(t.name)
-            b.raw("</label>")
+            b.raw_trusted("</label>")
         }
-        b.raw("<button class=\"key\">Save tags</button></form></details>")
+        b.raw_trusted("<button class=\"key\">Save tags</button></form></details>")
     }
     end(move b)
 }
 
 /// The log box; the script fills it from `src`.
-priv fn log_box(mut b: http.HtmlBuf, src: str) {
-    b.raw("<div class=\"logbar\"><input id=\"logq\" type=\"search\" placeholder=\"Filter lines\" aria-label=\"Filter lines\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button type=\"button\" id=\"more\">More</button><button type=\"button\" id=\"follow\" aria-pressed=\"true\">Pause</button></div><pre id=\"log\" class=\"screen\" tabindex=\"0\"")
+priv fn log_box(mut b: html.Buffer, src: str) {
+    b.raw_trusted("<div class=\"logbar\"><input id=\"logq\" type=\"search\" placeholder=\"Filter lines\" aria-label=\"Filter lines\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button type=\"button\" id=\"more\">More</button><button type=\"button\" id=\"follow\" aria-pressed=\"true\">Pause</button></div><pre id=\"log\" class=\"screen\" tabindex=\"0\"")
     let _ = b.attr("data-src", src)
-    b.raw(">Loading</pre>")
+    b.raw_trusted(">Loading</pre>")
 }
 
-pub fn stack_log_page(env: str, s: dockhand.Stack, chosen: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn stack_log_page(env: str, s: dockhand.Stack, chosen: str) -> html.Html {
+    let b = html.Buffer.new()
     stack_top(mut b, env, s.name, "Log")
     if s.containers.is_empty() { note(mut b, "note", "This stack has no containers now, so there is no log.") } else {
         let now = s.containers[0].name.clone()
@@ -329,153 +329,153 @@ pub fn stack_log_page(env: str, s: dockhand.Stack, chosen: str) -> http.SafeHtml
             }
         }
         if s.containers.len() > 1 {
-            b.raw("<nav class=\"chips\" aria-label=\"Container\">")
+            b.raw_trusted("<nav class=\"chips\" aria-label=\"Container\">")
             for c in s.containers { link(mut b, "", "/s/${esc(s.name)}/log?env=${esc(env)}&c=${esc(c.name)}", c.name, c.name == now) }
-            b.raw("</nav>")
+            b.raw_trusted("</nav>")
         }
         log_box(mut b, "/data/log/${esc(now)}?env=${esc(env)}&id=${esc(id)}")
     }
     end(move b)
 }
 
-priv fn area(mut b: http.HtmlBuf, name: str, label: str, text: str) {
-    b.raw("<label class=\"grow\">")
+priv fn area(mut b: html.Buffer, name: str, label: str, text: str) {
+    b.raw_trusted("<label class=\"grow\">")
     b.text(label)
     // The parser drops the first line break of a textarea.
-    b.raw("<textarea class=\"screen\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" wrap=\"off\"")
+    b.raw_trusted("<textarea class=\"screen\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" wrap=\"off\"")
     let _ = b.attr("name", name)
-    b.raw(">\n")
+    b.raw_trusted(">\n")
     b.text(text)
-    b.raw("</textarea></label>")
+    b.raw_trusted("</textarea></label>")
 }
 
-pub fn stack_file_page(env: str, name: str, f: dockhand.StackFile, file: dockhand.FileText) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn stack_file_page(env: str, name: str, f: dockhand.StackFile, file: dockhand.FileText) -> html.Html {
+    let b = html.Buffer.new()
     let compose = f is .Compose
     let q = "?env=${esc(env)}"
     stack_top(mut b, env, name, if compose { "Compose" } else { "Env" })
-    b.raw("<form")
+    b.raw_trusted("<form")
     let _ = b.attr("data-save", "/save/s/${esc(name)}/${if compose { "compose" } else { "env" }}$q")
     let _ = b.attr("data-done", "Saved. Deploy to apply it.")
     let _ = b.attr("data-deploy", "/do/s/${esc(name)}/deploy$q")
     let _ = b.attr("data-name", name)
-    b.raw("><input type=\"hidden\" name=\"hash\"")
+    b.raw_trusted("><input type=\"hidden\" name=\"hash\"")
     let _ = b.attr("value", file.hash)
-    b.raw(">")
+    b.raw_trusted(">")
     area(mut b, "content", if compose { "Compose file" } else { "Environment file (.env)" }, file.content)
-    if !compose { b.raw("<p class=\"quiet\">Secrets kept in Dockhand's database are not in this file. Saving it empty deletes it.</p>") }
-    b.raw("<div id=\"findings\"></div><div class=\"acts sticky\">")
+    if !compose { b.raw_trusted("<p class=\"quiet\">Secrets kept in Dockhand's database are not in this file. Saving it empty deletes it.</p>") }
+    b.raw_trusted("<div id=\"findings\"></div><div class=\"acts sticky\">")
     if compose {
-        b.raw("<button type=\"button\"")
+        b.raw_trusted("<button type=\"button\"")
         let _ = b.attr("data-check", "/check/${esc(name)}$q")
-        b.raw(">Check</button>")
+        b.raw_trusted(">Check</button>")
     }
-    b.raw("<button>Save</button><button class=\"key\" value=\"deploy\">Save and deploy</button></div></form>")
+    b.raw_trusted("<button>Save</button><button class=\"key\" value=\"deploy\">Save and deploy</button></div></form>")
     end(move b)
 }
 
-priv fn moment(mut b: http.HtmlBuf, at: str) {
-    b.raw("<time")
+priv fn moment(mut b: html.Buffer, at: str) {
+    b.raw_trusted("<time")
     let _ = b.attr("datetime", at)
-    b.raw(">")
+    b.raw_trusted(">")
     b.text(at)
-    b.raw("</time>")
+    b.raw_trusted("</time>")
 }
 
-pub fn deploys_page(env: str, name: str, runs: Vec<dockhand.Deploy>) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn deploys_page(env: str, name: str, runs: Vec<dockhand.Deploy>) -> html.Html {
+    let b = html.Buffer.new()
     stack_top(mut b, env, name, "Deploys")
     if runs.is_empty() { note(mut b, "note", "Dockhand has recorded no deploys of this stack.") } else {
-        b.raw("<ul class=\"list\">")
+        b.raw_trusted("<ul class=\"list\">")
         for r in runs {
-            b.raw("<li><a class=\"row\"")
+            b.raw_trusted("<li><a class=\"row\"")
             let _ = b.attr_url("href", "/s/${esc(name)}/deploys/${esc(r.id)}?env=${esc(env)}")
-            b.raw("><span")
+            b.raw_trusted("><span")
             let good = r.status == "success" || r.status == "completed"
             let bad = r.status == "failed" || r.status == "error"
             let _ = b.attr("class", if good { "dot on" } else if bad { "dot bad" } else { "dot warn" })
-            b.raw("></span><span><b>")
+            b.raw_trusted("></span><span><b>")
             moment(mut b, r.at)
-            b.raw("</b><small>")
+            b.raw_trusted("</b><small>")
             b.text(if r.error.is_empty() { "${r.status}, started by ${r.by}" } else { r.error.clone() })
-            b.raw("</small></span></a></li>")
+            b.raw_trusted("</small></span></a></li>")
         }
-        b.raw("</ul>")
+        b.raw_trusted("</ul>")
     }
     end(move b)
 }
 
-pub fn text_page(env: str, title: str, back: str, text: str, warning: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn text_page(env: str, title: str, back: str, text: str, warning: str) -> html.Html {
+    let b = html.Buffer.new()
     top(mut b, title, env, back, "Back", [], "")
     if !warning.is_empty() { note(mut b, "note", warning) }
-    b.raw("<pre class=\"screen tall\" tabindex=\"0\">")
+    b.raw_trusted("<pre class=\"screen tall\" tabindex=\"0\">")
     b.text(text)
-    b.raw("</pre>")
+    b.raw_trusted("</pre>")
     end(move b)
 }
 
 /// `own` is the warning of `own_branch`.
-pub fn delete_page(env: str, name: str, p: dockhand.DeletePreview, own: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn delete_page(env: str, name: str, p: dockhand.DeletePreview, own: str) -> html.Html {
+    let b = html.Buffer.new()
     let q = "?env=${esc(env)}"
     top(mut b, "Delete $name", env, "/s/${esc(name)}$q", "Back to $name", [], "")
     if !own.is_empty() { note(mut b, "note bad", own) }
-    b.raw("<div class=\"note\"><p>")
+    b.raw_trusted("<div class=\"note\"><p>")
     b.text("This removes the containers and networks of $name, and the stack from Dockhand. It cannot be undone.")
-    b.raw("</p>")
+    b.raw_trusted("</p>")
     if p.can_delete_files {
-        b.raw("<label class=\"tick\"><input type=\"checkbox\" autocomplete=\"off\" data-also=\"files\"><span>Also delete its files")
-        if !p.dir.is_empty() { b.raw("<small>"); b.text(p.dir); b.raw("</small>") }
-        b.raw("</span></label>")
+        b.raw_trusted("<label class=\"tick\"><input type=\"checkbox\" autocomplete=\"off\" data-also=\"files\"><span>Also delete its files")
+        if !p.dir.is_empty() { b.raw_trusted("<small>"); b.text(p.dir); b.raw_trusted("</small>") }
+        b.raw_trusted("</span></label>")
     }
     if !p.volumes.is_empty() {
-        b.raw("<label class=\"tick\"><input type=\"checkbox\" autocomplete=\"off\" data-also=\"volumes\"><span>Also delete its volumes and the data in them<small>")
+        b.raw_trusted("<label class=\"tick\"><input type=\"checkbox\" autocomplete=\"off\" data-also=\"volumes\"><span>Also delete its volumes and the data in them<small>")
         b.text(std.text.join(p.volumes, ", "))
-        b.raw("</small></span></label>")
+        b.raw_trusted("</small></span></label>")
     }
-    b.raw("<div class=\"acts\"><button type=\"button\" class=\"stop\"")
+    b.raw_trusted("<div class=\"acts\"><button type=\"button\" class=\"stop\"")
     let _ = b.attr("data-post", "/do/s/${esc(name)}/delete$q")
     let _ = b.attr("data-ask", "Delete $name for good?${if own.is_empty() { "" } else { " $own" }}")
     let _ = b.attr("data-doing", "Deleting $name")
     let _ = b.attr("data-done", "$name is deleted")
     let _ = b.attr("data-then", "/$q")
-    b.raw(">Delete stack</button></div></div>")
+    b.raw_trusted(">Delete stack</button></div></div>")
     end(move b)
 }
 
-pub fn new_page(env: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn new_page(env: str) -> html.Html {
+    let b = html.Buffer.new()
     let q = "?env=${esc(env)}"
     top(mut b, "New stack", env, "/$q", "Back to stacks", [], "")
-    b.raw("<form")
+    b.raw_trusted("<form")
     let _ = b.attr("data-save", "/save/new$q")
     let _ = b.attr("data-done", "Stack created")
-    b.raw("><label>Name<input name=\"name\" required pattern=\"[a-z0-9][a-z0-9_\\-]*\" title=\"Lowercase letters, digits, - and _\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"></label>")
+    b.raw_trusted("><label>Name<input name=\"name\" required pattern=\"[a-z0-9][a-z0-9_\\-]*\" title=\"Lowercase letters, digits, - and _\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"></label>")
     area(mut b, "content", "Compose file", "services:\n  app:\n    image: \n    restart: unless-stopped\n")
     area(mut b, "extra", "Environment file (.env), optional", "")
-    b.raw("<div class=\"acts\"><button>Create</button><button class=\"key\" value=\"deploy\">Create and deploy</button></div></form>")
+    b.raw_trusted("<div class=\"acts\"><button>Create</button><button class=\"key\" value=\"deploy\">Create and deploy</button></div></form>")
     end(move b)
 }
 
-pub fn adopt_page(env: str, found: Vec<dockhand.Found>) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn adopt_page(env: str, found: Vec<dockhand.Found>) -> html.Html {
+    let b = html.Buffer.new()
     let q = "?env=${esc(env)}"
     top(mut b, "Adopt stacks", env, "/$q", "Back to stacks", [], "")
     if found.is_empty() { note(mut b, "note", "Dockhand found no compose files that it does not manage yet. It searches the external stack folders set in its own settings.") }
     for f in found {
-        b.raw("<form class=\"note\"")
+        b.raw_trusted("<form class=\"note\"")
         let _ = b.attr("data-save", "/save/adopt$q")
         let _ = b.attr("data-done", "${f.name} is adopted")
-        b.raw("><p><b>")
+        b.raw_trusted("><p><b>")
         b.text(f.name)
-        b.raw("</b><br>")
+        b.raw_trusted("</b><br>")
         b.text(f.path)
-        b.raw("</p><input type=\"hidden\" name=\"name\"")
+        b.raw_trusted("</p><input type=\"hidden\" name=\"name\"")
         let _ = b.attr("value", f.name)
-        b.raw("><input type=\"hidden\" name=\"path\"")
+        b.raw_trusted("><input type=\"hidden\" name=\"path\"")
         let _ = b.attr("value", f.path)
-        b.raw("><button class=\"key\">Adopt</button></form>")
+        b.raw_trusted("><button class=\"key\">Adopt</button></form>")
     }
     end(move b)
 }
@@ -483,27 +483,27 @@ pub fn adopt_page(env: str, found: Vec<dockhand.Found>) -> http.SafeHtml {
 // ---- one container ----
 
 /// `stack` is the stack to go back to, or "".
-priv fn container_top(mut b: http.HtmlBuf, env: str, name: str, stack: str, here: str) {
+priv fn container_top(mut b: html.Buffer, env: str, name: str, stack: str, here: str) {
     let base = "/c/${esc(name)}"
     let q = "?env=${esc(env)}"
     let back = if stack.is_empty() { "/$q" } else { "/s/${esc(stack)}$q" }
     top(mut b, name, env, back, if stack.is_empty() { "Back to stacks" } else { "Back to $stack" }, [("Overview", "$base$q"), ("Log", "$base/log$q"), ("Shell", "$base/shell$q"), ("Files", "$base/files$q"), ("Inspect", "$base/inspect$q")], here)
 }
 
-priv fn fact(mut b: http.HtmlBuf, label: str, values: Vec<str>) {
+priv fn fact(mut b: html.Buffer, label: str, values: Vec<str>) {
     if values.is_empty() { return }
-    b.raw("<dt>")
+    b.raw_trusted("<dt>")
     b.text(label)
-    b.raw("</dt>")
+    b.raw_trusted("</dt>")
     for v in values {
-        b.raw("<dd>")
+        b.raw_trusted("<dd>")
         b.text(v)
-        b.raw("</dd>")
+        b.raw_trusted("</dd>")
     }
 }
 
-pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<dockhand.Update>, f: dockhand.Facts, dock: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<dockhand.Update>, f: dockhand.Facts, dock: str) -> html.Html {
+    let b = html.Buffer.new()
     let n = c.name.clone()
     let base = "/do/c/${esc(n)}"
     let q = "?env=${esc(env)}"
@@ -512,11 +512,11 @@ pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<
     let risk = if own.is_empty() { "" } else { " $own" }
     if !own.is_empty() { note(mut b, "note bad", own) }
     charts(mut b, "c:$n")
-    b.raw("<div id=\"live\"><p class=\"state\"><span")
+    b.raw_trusted("<div id=\"live\"><p class=\"state\"><span")
     let _ = b.attr("class", dot_class(c.state, c.status))
-    b.raw("></span>")
+    b.raw_trusted("></span>")
     b.text(if c.status.is_empty() { c.state.clone() } else { c.status.clone() })
-    b.raw("</p><div class=\"acts\">")
+    b.raw_trusted("</p><div class=\"acts\">")
     let u = update_of(updates, c)
     if u is .Some(h) {
         let early = if h > 0 { " Dockhand would wait $h more hours, because the image is new." } else { "" }
@@ -532,29 +532,29 @@ pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<
         act(mut b, "", "Pause", "$base/pause$q", "Pause $n?$risk", "Pausing $n", "$n paused")
         act(mut b, "stop", "Stop", "$base/stop$q", "Stop $n? It stays off until you start it.$risk", "Stopping $n", "$n stopped")
     }
-    b.raw("</div></div><dl class=\"note\">")
+    b.raw_trusted("</div></div><dl class=\"note\">")
     fact(mut b, "Image", [c.image.clone()])
     fact(mut b, "Ports", f.ports)
     fact(mut b, "Networks", f.networks)
     fact(mut b, "Mounts", f.mounts)
     if !f.restart.is_empty() { fact(mut b, "Restart policy", [f.restart.clone()]) }
-    b.raw("</dl>")
+    b.raw_trusted("</dl>")
     end(move b)
 }
 
-pub fn container_log_page(env: str, name: str, id: str, stack: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn container_log_page(env: str, name: str, id: str, stack: str) -> html.Html {
+    let b = html.Buffer.new()
     container_top(mut b, env, name, stack, "Log")
     log_box(mut b, "/data/log/${esc(name)}?env=${esc(env)}&id=${esc(id)}")
     end(move b)
 }
 
-pub fn shell_page(env: str, name: str, stack: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn shell_page(env: str, name: str, stack: str) -> html.Html {
+    let b = html.Buffer.new()
     container_top(mut b, env, name, stack, "Shell")
-    b.raw("<pre id=\"term\" class=\"screen\" tabindex=\"0\"")
+    b.raw_trusted("<pre id=\"term\" class=\"screen\" tabindex=\"0\"")
     let _ = b.attr("data-run", "/run/${esc(name)}?env=${esc(env)}")
-    b.raw("></pre><form id=\"prompt\"><label><span id=\"cwd\">/</span><input name=\"command\" aria-label=\"Command\" autocomplete=\"off\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" enterkeyhint=\"send\"></label><div class=\"keys\"><button type=\"button\" data-key=\"up\" aria-label=\"Previous command\">↑</button><button type=\"button\" data-key=\"down\" aria-label=\"Next command\">↓</button><button type=\"button\" data-key=\"/\">/</button><button type=\"button\" data-key=\"-\">-</button><button type=\"button\" data-key=\"|\">|</button><button type=\"button\" data-key=\"clear\">Clear</button><button class=\"key\">Run</button></div></form><p class=\"quiet\">Runs one command at a time and shows its output when it ends. Programs that take over the screen, such as vim or top, do not work here.</p>")
+    b.raw_trusted("></pre><form id=\"prompt\"><label><span id=\"cwd\">/</span><input name=\"command\" aria-label=\"Command\" autocomplete=\"off\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" enterkeyhint=\"send\"></label><div class=\"keys\"><button type=\"button\" data-key=\"up\" aria-label=\"Previous command\">↑</button><button type=\"button\" data-key=\"down\" aria-label=\"Next command\">↓</button><button type=\"button\" data-key=\"/\">/</button><button type=\"button\" data-key=\"-\">-</button><button type=\"button\" data-key=\"|\">|</button><button type=\"button\" data-key=\"clear\">Clear</button><button class=\"key\">Run</button></div></form><p class=\"quiet\">Runs one command at a time and shows its output when it ends. Programs that take over the screen, such as vim or top, do not work here.</p>")
     end(move b)
 }
 
@@ -573,99 +573,99 @@ priv fn size_text(raw: str) -> str {
     if n < 1024 { "$n B" } else if n < 1_048_576 { "${n / 1024} KB" } else { "${n / 1_048_576} MB" }
 }
 
-pub fn files_page(env: str, name: str, stack: str, path: str, list: Vec<dockhand.Entry>) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn files_page(env: str, name: str, stack: str, path: str, list: Vec<dockhand.Entry>) -> html.Html {
+    let b = html.Buffer.new()
     let q = "?env=${esc(env)}"
     let base = "/c/${esc(name)}"
     container_top(mut b, env, name, stack, "Files")
-    b.raw("<p class=\"path\">")
+    b.raw_trusted("<p class=\"path\">")
     b.text(path)
-    b.raw("</p><ul class=\"list\">")
+    b.raw_trusted("</p><ul class=\"list\">")
     if path != "/" {
-        b.raw("<li>")
+        b.raw_trusted("<li>")
         link(mut b, "entry", "$base/files$q&path=${esc(parent(path))}", "Up one folder", false)
-        b.raw("</li>")
+        b.raw_trusted("</li>")
     }
     for e in list {
-        b.raw("<li><a class=\"entry\"")
+        b.raw_trusted("<li><a class=\"entry\"")
         let at = esc(below(path, e.name))
         let _ = b.attr_url("href", if e.is_dir { "$base/files$q&path=$at" } else { "$base/file$q&path=$at" })
-        b.raw("><b>")
+        b.raw_trusted("><b>")
         b.text(if e.is_dir { "${e.name}/" } else { e.name.clone() })
-        b.raw("</b><small>")
+        b.raw_trusted("</b><small>")
         if !e.is_dir { b.text(size_text(e.size)) }
-        b.raw("</small></a></li>")
+        b.raw_trusted("</small></a></li>")
     }
-    b.raw("</ul>")
-    if list.is_empty() { b.raw("<p class=\"quiet\">This folder is empty.</p>") }
-    b.raw("<div class=\"acts\">")
+    b.raw_trusted("</ul>")
+    if list.is_empty() { b.raw_trusted("<p class=\"quiet\">This folder is empty.</p>") }
+    b.raw_trusted("<div class=\"acts\">")
     for (kind, label) in [("file", "New file"), ("directory", "New folder")] {
-        b.raw("<button type=\"button\"")
+        b.raw_trusted("<button type=\"button\"")
         let _ = b.attr("data-new", "/save/c/${esc(name)}/create$q")
         let _ = b.attr("data-kind", kind)
         let _ = b.attr("data-dir", below(path, ""))
-        b.raw(">")
-        b.raw(label)
-        b.raw("</button>")
+        b.raw_trusted(">")
+        b.raw_trusted(label)
+        b.raw_trusted("</button>")
     }
     if path != "/" { remove_button(mut b, env, name, path, "Delete this folder", "Delete $path and everything in it?") }
-    b.raw("</div>")
+    b.raw_trusted("</div>")
     end(move b)
 }
 
-priv fn remove_button(mut b: http.HtmlBuf, env: str, name: str, path: str, label: str, ask: str) {
-    b.raw("<button type=\"button\" class=\"stop\"")
+priv fn remove_button(mut b: html.Buffer, env: str, name: str, path: str, label: str, ask: str) {
+    b.raw_trusted("<button type=\"button\" class=\"stop\"")
     let _ = b.attr("data-remove", "/save/c/${esc(name)}/remove?env=${esc(env)}")
     let _ = b.attr("data-path", path)
     let _ = b.attr("data-ask", ask)
     let _ = b.attr("data-then", "/c/${esc(name)}/files?env=${esc(env)}&path=${esc(parent(path))}")
-    b.raw(">")
+    b.raw_trusted(">")
     b.text(label)
-    b.raw("</button>")
+    b.raw_trusted("</button>")
 }
 
-pub fn file_page(env: str, name: str, path: str, text: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn file_page(env: str, name: str, path: str, text: str) -> html.Html {
+    let b = html.Buffer.new()
     let q = "?env=${esc(env)}"
     let short = std.text.from_utf8_lossy(path[if parent(path) == "/" { 1 } else { parent(path).len() + 1 }..path.len()])
     top(mut b, short, env, "/c/${esc(name)}/files$q&path=${esc(parent(path))}", "Back to the folder", [], "")
-    b.raw("<p class=\"path\">")
+    b.raw_trusted("<p class=\"path\">")
     b.text("$name $path")
-    b.raw("</p>")
+    b.raw_trusted("</p>")
     // What is not text comes as replacement characters, and saving those would destroy the file.
     let whole = !text.contains("\u{fffd}") && !text.contains("\u{0}")
     if !whole { note(mut b, "note bad", "This is not a plain text file. It can be looked at but not saved here, because that would damage it.") }
-    b.raw("<form")
+    b.raw_trusted("<form")
     let _ = b.attr("data-save", "/save/c/${esc(name)}/file$q")
     let _ = b.attr("data-done", "File saved")
-    b.raw("><input type=\"hidden\" name=\"path\"")
+    b.raw_trusted("><input type=\"hidden\" name=\"path\"")
     let _ = b.attr("value", path)
-    b.raw(">")
+    b.raw_trusted(">")
     area(mut b, "content", "File", text)
-    b.raw("<div class=\"acts sticky\">")
+    b.raw_trusted("<div class=\"acts sticky\">")
     remove_button(mut b, env, name, path, "Delete", "Delete $path?")
-    if whole { b.raw("<button class=\"key\">Save</button>") }
-    b.raw("</div></form>")
+    if whole { b.raw_trusted("<button class=\"key\">Save</button>") }
+    b.raw_trusted("</div></form>")
     end(move b)
 }
 
 // ---- others ----
 
-pub fn problem_page(message: str, env: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn problem_page(message: str, env: str) -> html.Html {
+    let b = html.Buffer.new()
     top(mut b, "Can't show this", env, "/?env=${esc(env)}", "Back to stacks", [], "")
-    b.raw("<div class=\"note bad\"><p>")
+    b.raw_trusted("<div class=\"note bad\"><p>")
     b.text(message)
-    b.raw("</p><p><a class=\"btn\" href=\"\">Try again</a></p></div>")
+    b.raw_trusted("</p><p><a class=\"btn\" href=\"\">Try again</a></p></div>")
     end(move b)
 }
 
-pub fn login_page(problem: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
+pub fn login_page(problem: str) -> html.Html {
+    let b = html.Buffer.new()
     head(mut b, "BloodHand", "")
-    b.raw("<div class=\"splash\"><img src=\"/icons/hand.png\" alt=\"\" width=\"150\" height=\"150\"><h1>BloodHand</h1>")
-    b.raw("</div><main class=\"login\">")
+    b.raw_trusted("<div class=\"splash\"><img src=\"/icons/hand.png\" alt=\"\" width=\"150\" height=\"150\"><h1>BloodHand</h1>")
+    b.raw_trusted("</div><main class=\"login\">")
     if !problem.is_empty() { note(mut b, "note bad", problem) }
-    b.raw("<form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"username\" autocomplete=\"username\" value=\"bloodhand\"><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required autofocus></label><button class=\"key\">Log in</button></form></main></body></html>")
+    b.raw_trusted("<form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"username\" autocomplete=\"username\" value=\"bloodhand\"><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required autofocus></label><button class=\"key\">Log in</button></form></main></body></html>")
     b.finish()
 }

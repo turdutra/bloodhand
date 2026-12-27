@@ -1,6 +1,6 @@
 namespace app
 
-priv fn html(move p: http.SafeHtml) -> str {
+priv fn text_of(move p: html.Html) -> str {
     match http.Response.html(200, move p).body { .Text(t) => t.clone(), _ => "" }
 }
 
@@ -17,21 +17,21 @@ priv fn demo(name: str, move cs: Vec<dockhand.Container>) -> dockhand.Stack {
 test "values from Dockhand are escaped" {
     let bad = "<script>x</script>"
     let s = demo(bad, [one(bad, "running", "Up")])
-    let t = html(stack_page("1", s, [], [dockhand.Tag { id: "1", name: bad.clone() }], [], "dockhand"))
+    let t = text_of(stack_page("1", s, [], [dockhand.Tag { id: "1", name: bad.clone() }], [], "dockhand"))
     assert !t.contains("<script>x")
-    let c = html(container_page("1", one(bad, "running", "Up"), bad, [], dockhand.Facts { started: "", restart: bad.clone(), ports: [bad.clone()], networks: [], mounts: [] }, "dockhand"))
+    let c = text_of(container_page("1", one(bad, "running", "Up"), bad, [], dockhand.Facts { started: "", restart: bad.clone(), ports: [bad.clone()], networks: [], mounts: [] }, "dockhand"))
     assert !c.contains("<script>x") && !c.contains("<img>")
-    let f = html(stack_file_page("1", "web", .Compose, dockhand.FileText { content: "</textarea>$bad" }))
-    assert html(file_page("1", "web", "/a.txt", "caf\u{e9}")).contains("Save</button>")
-    assert !html(file_page("1", "web", "/a.db", "x\u{fffd}")).contains("Save</button>")
+    let f = text_of(stack_file_page("1", "web", .Compose, dockhand.FileText { content: "</textarea>$bad" }))
+    assert text_of(file_page("1", "web", "/a.txt", "caf\u{e9}")).contains("Save</button>")
+    assert !text_of(file_page("1", "web", "/a.db", "x\u{fffd}")).contains("Save</button>")
     assert !f.contains("</textarea><script>x")
 }
 
 test "a stopped container offers Start, a running one Restart and Stop" {
     let none = dockhand.Facts { started: "", restart: "", ports: [], networks: [], mounts: [] }
-    let off = html(container_page("1", one("db", "exited", ""), "", [], none, "dockhand"))
+    let off = text_of(container_page("1", one("db", "exited", ""), "", [], none, "dockhand"))
     assert off.contains("/do/c/db/start?env=1") && !off.contains("/do/c/db/stop")
-    let on = html(container_page("1", one("db", "running", ""), "", [], none, "dockhand"))
+    let on = text_of(container_page("1", one("db", "running", ""), "", [], none, "dockhand"))
     assert on.contains("/do/c/db/stop?env=1") && !on.contains("/do/c/db/start?")
 }
 
@@ -79,11 +79,11 @@ test "paths" {
 test "deleting Dockhand itself comes with a warning, also when only the image tells" {
     let d = dockhand.Container { id: "a", name: "docker-ui", image: "fnsys/dockhand:latest", state: "running", status: "Up" }
     let p = dockhand.DeletePreview { dir: "", volumes: [], can_delete_files: false }
-    assert html(delete_page("1", "tools", p, own_branch([d], "dockhand"))).contains("cannot start it again")
+    assert text_of(delete_page("1", "tools", p, own_branch([d], "dockhand"))).contains("cannot start it again")
 }
 
 test "stopping Dockhand itself comes with a warning" {
     let none = dockhand.Facts { started: "", restart: "", ports: [], networks: [], mounts: [] }
-    assert html(container_page("1", one("dockhand", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
-    assert !html(container_page("1", one("db", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
+    assert text_of(container_page("1", one("dockhand", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
+    assert !text_of(container_page("1", one("db", "running", ""), "", [], none, "dockhand")).contains("cannot start it again")
 }

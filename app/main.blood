@@ -120,8 +120,8 @@ priv fn public_file(req: http.Request, route: u32, file: str) -> Option<http.Res
         else { webapp.error(404, "Not Found") })
 }
 
-priv fn page(move html: http.SafeHtml) -> http.Response {
-    http.Response.html(200, move html).with_header("Cache-Control", "no-store")
+priv fn page(move body: html.Html) -> http.Response {
+    http.Response.html(200, move body).with_header("Cache-Control", "no-store")
 }
 
 /// The environment in the address, or Dockhand's first one.
