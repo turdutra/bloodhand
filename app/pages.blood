@@ -19,7 +19,7 @@ priv fn head(mut b: html.Buffer, title: str, env: str) {
 }
 
 priv fn foot(mut b: html.Buffer) {
-    b.raw_trusted("<div id=\"toast\" role=\"status\" hidden></div><dialog id=\"ask\"><form method=\"dialog\"><p></p><input id=\"answer\" hidden autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"acts\"><button value=\"no\" formnovalidate>Cancel</button><button class=\"key\" value=\"yes\">Yes</button></div></form></dialog><script src=\"/app.js?v=$JS_V\"></script></body></html>")
+    b.raw_trusted("<div id=\"toast\" role=\"status\" hidden></div><dialog id=\"ask\"><form method=\"dialog\"><p></p><input id=\"answer\" hidden autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><div class=\"acts\"><button value=\"no\" formnovalidate>Cancel</button><button class=\"key\" value=\"yes\">Yes</button></div></form></dialog><dialog id=\"sheet\" aria-label=\"Actions\"></dialog><script src=\"/app.js?v=$JS_V\"></script></body></html>")
 }
 
 priv fn link(mut b: html.Buffer, class: str, href: str, label: str, here: bool) {
@@ -56,15 +56,33 @@ priv fn end(move b: html.Buffer) -> html.Html {
 
 /// A button that starts `path` in the background. `ask` is the question to confirm first, or "".
 priv fn act(mut b: html.Buffer, class: str, label: str, path: str, ask: str, doing: str, done: str) {
+    post_button(mut b, class, label, path, ask, doing, done, false)
+}
+
+/// Like `act`, but with a few seconds to undo it instead of a question, unless there is a `risk` to tell about.
+priv fn act_soon(mut b: html.Buffer, label: str, path: str, ask: str, risk: str, doing: str, done: str) {
+    post_button(mut b, "", label, path, if risk.is_empty() { "" } else { "$ask$risk" }, doing, done, risk.is_empty())
+}
+
+priv fn post_button(mut b: html.Buffer, class: str, label: str, path: str, ask: str, doing: str, done: str, undo: bool) {
     b.raw_trusted("<button type=\"button\"")
     if !class.is_empty() { let _ = b.attr("class", class) }
     let _ = b.attr("data-post", path)
     if !ask.is_empty() { let _ = b.attr("data-ask", ask) }
+    if undo { b.raw_trusted(" data-undo") }
     let _ = b.attr("data-doing", doing)
     let _ = b.attr("data-done", done)
     b.raw_trusted(">")
     b.text(label)
     b.raw_trusted("</button>")
+}
+
+/// The button that opens the quick actions of `name`; `kind` is "s" for a stack, "c" for a container.
+priv fn more(mut b: html.Buffer, env: str, kind: str, name: str) {
+    b.raw_trusted("<button type=\"button\" class=\"more\"")
+    let _ = b.attr("aria-label", "Actions for $name")
+    let _ = b.attr("data-panel", "/panel/$kind/${esc(name)}?env=${esc(env)}")
+    b.raw_trusted("><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 5h.01M12 12h.01M12 19h.01\"/></svg></button>")
 }
 
 priv fn note(mut b: html.Buffer, class: str, text: str) {
@@ -79,9 +97,26 @@ priv fn note(mut b: html.Buffer, class: str, text: str) {
 pub fn own_branch(cs: Vec<dockhand.Container>, dock: str) -> str {
     for c in cs {
         if c.name == dock || c.image.contains("fnsys/dockhand") { return "Dockhand itself runs here (${c.name}). If it stops, BloodHand cannot start it again." }
+        if c.image.contains("finsys/hawser") { return "Hawser, Dockhand's link to this machine, runs here (${c.name}). If it stops, BloodHand cannot start it again." }
         if c.name == "bloodhand" || c.image.contains("/bloodhand") { return "BloodHand itself runs here. If it stops, you cannot start it again from this app." }
     }
     ""
+}
+
+/// What is wrong with a container, or "". One that ended well or was asked to stop is fine: exit codes 0, 130 and
+/// 143. Docker also gives 137 to one that was too slow to stop, so that one can be a false alarm.
+pub fn trouble(c: dockhand.Container) -> str {
+    if c.status.contains("(unhealthy)") { return "Unhealthy" }
+    if c.state == "dead" { return "Dead" }
+    if c.state == "restarting" { return "Restarting" }
+    if c.state != "exited" || !c.status.starts_with("Exited (") { return "" }
+    for fine in ["Exited (0)", "Exited (130)", "Exited (143)"] { if c.status.starts_with(fine) { return "" } }
+    c.status.split(")")[0].clone()
+}
+
+/// The containers "Update all" updates. It leaves out what the update itself runs through: Dockhand, Hawser and this app.
+pub fn updates_for_all(cs: Vec<dockhand.Container>, updates: Vec<dockhand.Update>, dock: str) -> Vec<str> {
+    updates_in([c.clone() for c in cs if own_branch([c.clone()], dock).is_empty()], updates).0
 }
 
 /// Green when fine, amber in between, red when broken, hollow when stopped.
@@ -113,9 +148,18 @@ pub fn updates_in(cs: Vec<dockhand.Container>, updates: Vec<dockhand.Update>) ->
     (ready, held)
 }
 
-priv fn update_tag(mut b: html.Buffer, ready: u64, held: u64) {
-    if ready > 0 { b.raw_trusted("<span class=\"tag\">Update</span>") }
+/// The update button of one row, or a word when the update is held back.
+priv fn update_tag(mut b: html.Buffer, kind: str, env: str, name: str, ready: Vec<str>, held: u64, risk: str) {
+    if ready.len() > 0 {
+        let what = std.text.join(ready, ", ")
+        act(mut b, "tag", "Update", "/do/$kind/${esc(name)}/update?env=${esc(env)}", "Update $what? ${if ready.len() == 1 { "It restarts with its" } else { "Each restarts with its" }} new image.$risk", "Updating $name", "$name is updated")
+    }
     else if held > 0 { b.raw_trusted("<span class=\"tag wait\">Waiting</span>") }
+}
+
+priv fn risk_of(cs: Vec<dockhand.Container>, dock: str) -> str {
+    let own = own_branch(cs, dock)
+    if own.is_empty() { "" } else { " $own" }
 }
 
 /// Where the script writes the latest CPU and memory of `key` (s:STACK or c:CONTAINER).
@@ -138,21 +182,27 @@ priv fn charts(mut b: html.Buffer, key: str) {
     b.raw_trusted("</div>")
 }
 
-priv fn container_row(mut b: html.Buffer, env: str, c: dockhand.Container, updates: Vec<dockhand.Update>) {
+priv fn row_start(mut b: html.Buffer, href: str, dot: str, name: str, small: str, stat: str) {
     b.raw_trusted("<a class=\"row\"")
-    let _ = b.attr_url("href", "/c/${esc(c.name)}?env=${esc(env)}&id=${esc(c.id)}")
+    let _ = b.attr_url("href", href)
     b.raw_trusted("><span")
-    let _ = b.attr("class", dot_class(c.state, c.status))
+    let _ = b.attr("class", dot)
     b.raw_trusted("></span><span><b>")
-    b.text(c.name)
+    b.text(name)
     b.raw_trusted("</b><small>")
-    b.text(if c.status.is_empty() { c.state.clone() } else { c.status.clone() })
+    b.text(small)
     b.raw_trusted("</small>")
-    stat_slot(mut b, "c:${c.name}")
-    b.raw_trusted("</span>")
+    if !stat.is_empty() { stat_slot(mut b, stat) }
+    b.raw_trusted("</span></a>")
+}
+
+priv fn status_text(c: dockhand.Container) -> str { if c.status.is_empty() { c.state.clone() } else { c.status.clone() } }
+
+priv fn container_row(mut b: html.Buffer, env: str, c: dockhand.Container, updates: Vec<dockhand.Update>, dock: str) {
+    row_start(mut b, "/c/${esc(c.name)}?env=${esc(env)}&id=${esc(c.id)}", dot_class(c.state, c.status), c.name, status_text(c), "c:${c.name}")
     let (ready, held) = updates_in([c.clone()], updates)
-    update_tag(mut b, ready.len(), held)
-    b.raw_trusted("</a>")
+    update_tag(mut b, "c", env, c.name, ready, held, risk_of([c.clone()], dock))
+    more(mut b, env, "c", c.name)
 }
 
 // ---- start page ----
@@ -162,6 +212,10 @@ pub struct Home {
     pub stacks: Vec<dockhand.Stack>
     /// Containers that belong to no stack.
     pub loose: Vec<dockhand.Container>
+    /// All containers, with their health.
+    pub every: Vec<dockhand.Container>
+    /// The container Dockhand runs in, as far as its address tells.
+    pub dock: str
     pub updates: Vec<dockhand.Update>
     pub tags: Vec<dockhand.Tag>
     pub tagged: Vec<(str, Vec<str>)>
@@ -170,6 +224,40 @@ pub struct Home {
 priv fn tags_of(tagged: Vec<(str, Vec<str>)>, name: str) -> Vec<str> {
     for t in tagged { if t.0 == name { return t.1.clone() } }
     []
+}
+
+/// What is broken, each with its remedy next to it. The script can hide one until it gets better.
+priv fn attention(mut b: html.Buffer, h: Home) {
+    let bad = [c.clone() for c in h.every if !trouble(c).is_empty()]
+    if bad.is_empty() { return }
+    b.raw_trusted("<section id=\"attention\"><h2>Needs attention</h2><ul class=\"list\">")
+    for c in bad {
+        let q = "?env=${esc(h.place.env)}"
+        b.raw_trusted("<li")
+        let _ = b.attr("data-bad", "${c.name} ${trouble(c)}")
+        let _ = b.attr("data-row", "c/${esc(c.name)}")
+        b.raw_trusted("><div class=\"bar\">")
+        row_start(mut b, "/c/${esc(c.name)}$q&id=${esc(c.id)}", if dot_class(c.state, c.status) == "dot" { "dot bad" } else { dot_class(c.state, c.status) }, c.name, status_text(c), "")
+        b.raw_trusted("<button type=\"button\" class=\"more\" data-hide")
+        let _ = b.attr("aria-label", "Hide ${c.name} until it changes")
+        b.raw_trusted("><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 7l10 10M17 7L7 17\"/></svg></button></div><div class=\"acts small\">")
+        link(mut b, "btn", "/c/${esc(c.name)}/log$q", "Log", false)
+        if c.state == "running" { link(mut b, "btn", "/c/${esc(c.name)}/shell$q", "Shell", false) }
+        if c.state == "exited" || c.state == "dead" { act(mut b, "key", "Start", "/do/c/${esc(c.name)}/start$q", "", "Starting ${c.name}", "${c.name} started") }
+        else { act_soon(mut b, "Restart", "/do/c/${esc(c.name)}/restart$q", "Restart ${c.name}?", risk_of([c.clone()], h.dock), "Restarting ${c.name}", "${c.name} restarted") }
+        b.raw_trusted("</div></li>")
+    }
+    b.raw_trusted("</ul></section>")
+}
+
+priv fn update_all(mut b: html.Buffer, h: Home) {
+    let names = updates_for_all(h.every, h.updates, h.dock)
+    if names.len() < 2 { return }
+    b.raw_trusted("<div id=\"updates\" class=\"note bar\"><span>")
+    b.text("${names.len()} containers have updates")
+    b.raw_trusted("</span>")
+    act(mut b, "", "Update all", "/do/update-all?env=${esc(h.place.env)}", "Update ${std.text.join(names, ", ")}? Each restarts with its new image. Dockhand, Hawser and BloodHand are never part of this.", "Updating ${names.len()} containers", "Updated ${names.len()} containers")
+    b.raw_trusted("</div>")
 }
 
 pub fn home_page(h: Home) -> html.Html {
@@ -196,6 +284,8 @@ pub fn home_page(h: Home) -> html.Html {
         b.raw_trusted("</button>")
     }
     b.raw_trusted("</div><div id=\"live\">")
+    attention(mut b, h)
+    update_all(mut b, h)
     if h.stacks.is_empty() { note(mut b, "note", "This environment has no stacks.") } else {
         b.raw_trusted("<ul class=\"list\">")
         for s in h.stacks {
@@ -210,19 +300,12 @@ pub fn home_page(h: Home) -> html.Html {
             b.raw_trusted("<li")
             let _ = b.attr("data-find", std.text.join(words, " "))
             let _ = b.attr("data-marks", std.text.join(marks, " "))
-            b.raw_trusted("><a class=\"row\"")
-            let _ = b.attr_url("href", "/s/${esc(s.name)}$env")
-            b.raw_trusted("><span")
-            let _ = b.attr("class", stack_dot(s))
-            b.raw_trusted("></span><span><b>")
-            b.text(s.name)
-            b.raw_trusted("</b><small>")
-            b.text("${s.running} of ${s.total} running")
-            b.raw_trusted("</small>")
-            stat_slot(mut b, "s:${s.name}")
-            b.raw_trusted("</span>")
-            update_tag(mut b, ready.len(), held)
-            b.raw_trusted("</a></li>")
+            let _ = b.attr("data-row", "s/${esc(s.name)}")
+            b.raw_trusted(" class=\"bar\">")
+            row_start(mut b, "/s/${esc(s.name)}$env", stack_dot(s), s.name, "${s.running} of ${s.total} running", "s:${s.name}")
+            update_tag(mut b, "s", h.place.env, s.name, ready, held, risk_of(s.containers, h.dock))
+            more(mut b, h.place.env, "s", s.name)
+            b.raw_trusted("</li>")
         }
         b.raw_trusted("</ul>")
     }
@@ -237,8 +320,9 @@ pub fn home_page(h: Home) -> html.Html {
             b.raw_trusted("<li")
             let _ = b.attr("data-find", c.name)
             let _ = b.attr("data-marks", std.text.join(marks, " "))
-            b.raw_trusted(">")
-            container_row(mut b, h.place.env, c, h.updates)
+            let _ = b.attr("data-row", "c/${esc(c.name)}")
+            b.raw_trusted(" class=\"bar\">")
+            container_row(mut b, h.place.env, c, h.updates, h.dock)
             b.raw_trusted("</li>")
         }
         b.raw_trusted("</ul>")
@@ -255,6 +339,71 @@ priv fn stack_top(mut b: html.Buffer, env: str, name: str, here: str) {
     top(mut b, name, env, "/$q", "Back to stacks", [("Overview", "$base$q"), ("Log", "$base/log$q"), ("Compose", "$base/compose$q"), ("Env", "$base/env$q"), ("Deploys", "$base/deploys$q")], here)
 }
 
+/// The buttons for what is done most, on the stack's page and in its quick actions.
+priv fn stack_acts(mut b: html.Buffer, env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, dock: str) {
+    let n = s.name.clone()
+    let base = "/do/s/${esc(n)}"
+    let q = "?env=${esc(env)}"
+    let risk = risk_of(s.containers, dock)
+    let (ready, _) = updates_in(s.containers, updates)
+    if ready.len() > 0 {
+        let what = std.text.join(ready, ", ")
+        act(mut b, "key", if ready.len() == 1 { "Update 1 container" } else { "Update ${ready.len()} containers" }, "$base/update$q", "Update $what? Each restarts with its new image.$risk", "Updating $what", "Updated $what")
+    }
+    if s.running > 0 { act_soon(mut b, "Restart", "$base/restart$q", "Restart every container in $n?", risk, "Restarting $n", "$n restarted") }
+    act(mut b, if s.running == 0 { "key" } else { "" }, "Deploy", "$base/deploy$q", "Pull images for $n and deploy it?$risk", "Deploying $n", "$n is deployed")
+    if s.running > 0 { act(mut b, "stop", "Stop", "$base/stop$q", "Stop every container in $n?$risk", "Stopping $n", "$n stopped") }
+    else { act(mut b, "", "Start", "$base/start$q", "", "Starting $n", "$n started") }
+}
+
+priv fn panel_top(mut b: html.Buffer, name: str, href: str) {
+    b.raw_trusted("<div id=\"panel\"><h2>")
+    b.text(name)
+    b.raw_trusted("</h2><nav class=\"acts small\" aria-label=\"Pages\">")
+    link(mut b, "btn", href, "Open", false)
+}
+
+/// A stack's quick actions, shown over the page.
+pub fn stack_panel(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, dock: str) -> html.Html {
+    let b = html.Buffer.new()
+    let base = "/s/${esc(s.name)}"
+    let q = "?env=${esc(env)}"
+    panel_top(mut b, s.name, "$base$q")
+    link(mut b, "btn", "$base/log$q", "Log", false)
+    link(mut b, "btn", "$base/compose$q", "Compose", false)
+    b.raw_trusted("</nav><div class=\"acts\">")
+    stack_acts(mut b, env, s, updates, dock)
+    b.raw_trusted("</div><ul class=\"list\">")
+    for c in s.containers {
+        let at = "/c/${esc(c.name)}"
+        b.raw_trusted("<li>")
+        row_start(mut b, "$at$q&id=${esc(c.id)}", dot_class(c.state, c.status), c.name, status_text(c), "")
+        b.raw_trusted("<div class=\"acts small\">")
+        if c.state == "running" { link(mut b, "btn", "$at/shell$q", "Shell", false) }
+        link(mut b, "btn", "$at/log$q", "Log", false)
+        if c.state == "running" || c.state == "restarting" { act_soon(mut b, "Restart", "/do$at/restart$q", "Restart ${c.name}?", risk_of([c.clone()], dock), "Restarting ${c.name}", "${c.name} restarted") }
+        else if c.state != "paused" { act(mut b, "", "Start", "/do$at/start$q", "", "Starting ${c.name}", "${c.name} started") }
+        b.raw_trusted("</div></li>")
+    }
+    b.raw_trusted("</ul></div>")
+    b.finish()
+}
+
+/// A container's quick actions, shown over the page.
+pub fn container_panel(env: str, c: dockhand.Container, updates: Vec<dockhand.Update>, dock: str) -> html.Html {
+    let b = html.Buffer.new()
+    let at = "/c/${esc(c.name)}"
+    let q = "?env=${esc(env)}"
+    panel_top(mut b, c.name, "$at$q&id=${esc(c.id)}")
+    link(mut b, "btn", "$at/log$q", "Log", false)
+    if c.state == "running" { link(mut b, "btn", "$at/shell$q", "Shell", false) }
+    link(mut b, "btn", "$at/files$q", "Files", false)
+    b.raw_trusted("</nav><div class=\"acts\">")
+    container_acts(mut b, env, c, updates, dock)
+    b.raw_trusted("</div></div>")
+    b.finish()
+}
+
 pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, tags: Vec<dockhand.Tag>, mine: Vec<str>, dock: str) -> html.Html {
     let b = html.Buffer.new()
     let n = s.name.clone()
@@ -266,22 +415,16 @@ pub fn stack_page(env: str, s: dockhand.Stack, updates: Vec<dockhand.Update>, ta
     if !own.is_empty() { note(mut b, "note bad", own) }
     charts(mut b, "s:$n")
     b.raw_trusted("<div id=\"live\"><div class=\"acts\">")
-    let (ready, held) = updates_in(s.containers, updates)
-    if ready.len() > 0 {
-        let what = std.text.join(ready, ", ")
-        act(mut b, "key", if ready.len() == 1 { "Update 1 container" } else { "Update ${ready.len()} containers" }, "$base/update$q", "Update $what? Each restarts with its new image.", "Updating $what", "Updated $what")
-    }
-    act(mut b, if s.running == 0 { "key" } else { "" }, "Deploy", "$base/deploy$q", "Pull images for $n and deploy it?$risk", "Deploying $n", "$n is deployed")
-    if s.running > 0 {
-        act(mut b, "", "Restart", "$base/restart$q", "Restart every container in $n?", "Restarting $n", "$n restarted")
-        act(mut b, "stop", "Stop", "$base/stop$q", "Stop every container in $n?$risk", "Stopping $n", "$n stopped")
-    } else { act(mut b, "", "Start", "$base/start$q", "", "Starting $n", "$n started") }
+    stack_acts(mut b, env, s, updates, dock)
     b.raw_trusted("</div>")
+    let (_, held) = updates_in(s.containers, updates)
     if held > 0 { b.raw_trusted("<p class=\"quiet\">"); b.text("$held held back by Dockhand's minimum image age. You can still update from the container's page."); b.raw_trusted("</p>") }
     b.raw_trusted("<ul class=\"list\">")
     for c in s.containers {
-        b.raw_trusted("<li>")
-        container_row(mut b, env, c, updates)
+        b.raw_trusted("<li class=\"bar\"")
+        let _ = b.attr("data-row", "c/${esc(c.name)}")
+        b.raw_trusted(">")
+        container_row(mut b, env, c, updates, dock)
         b.raw_trusted("</li>")
     }
     b.raw_trusted("</ul>")
@@ -502,6 +645,28 @@ priv fn fact(mut b: html.Buffer, label: str, values: Vec<str>) {
     }
 }
 
+priv fn container_acts(mut b: html.Buffer, env: str, c: dockhand.Container, updates: Vec<dockhand.Update>, dock: str) {
+    let n = c.name.clone()
+    let base = "/do/c/${esc(n)}"
+    let q = "?env=${esc(env)}"
+    let risk = risk_of([c.clone()], dock)
+    let u = update_of(updates, c)
+    if u is .Some(h) {
+        let early = if h > 0 { " Dockhand would wait $h more hours, because the image is new." } else { "" }
+        act(mut b, if h == 0 { "key" } else { "" }, "Update", "$base/update$q", "Update $n? It restarts with the new image.$early$risk", "Updating $n", "$n is updated")
+    }
+    if c.state == "exited" || c.state == "created" || c.state == "dead" {
+        act(mut b, "key", "Start", "$base/start$q", "", "Starting $n", "$n started")
+    } else if c.state == "paused" {
+        act(mut b, "key", "Resume", "$base/unpause$q", "", "Resuming $n", "$n resumed")
+        act(mut b, "stop", "Stop", "$base/stop$q", "Stop $n?$risk", "Stopping $n", "$n stopped")
+    } else {
+        act_soon(mut b, "Restart", "$base/restart$q", "Restart $n?", risk, "Restarting $n", "$n restarted")
+        act(mut b, "", "Pause", "$base/pause$q", "Pause $n?$risk", "Pausing $n", "$n paused")
+        act(mut b, "stop", "Stop", "$base/stop$q", "Stop $n? It stays off until you start it.$risk", "Stopping $n", "$n stopped")
+    }
+}
+
 pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<dockhand.Update>, f: dockhand.Facts, dock: str) -> html.Html {
     let b = html.Buffer.new()
     let n = c.name.clone()
@@ -517,21 +682,7 @@ pub fn container_page(env: str, c: dockhand.Container, stack: str, updates: Vec<
     b.raw_trusted("></span>")
     b.text(if c.status.is_empty() { c.state.clone() } else { c.status.clone() })
     b.raw_trusted("</p><div class=\"acts\">")
-    let u = update_of(updates, c)
-    if u is .Some(h) {
-        let early = if h > 0 { " Dockhand would wait $h more hours, because the image is new." } else { "" }
-        act(mut b, if h == 0 { "key" } else { "" }, "Update", "$base/update$q", "Update $n? It restarts with the new image.$early$risk", "Updating $n", "$n is updated")
-    }
-    if c.state == "exited" || c.state == "created" || c.state == "dead" {
-        act(mut b, "key", "Start", "$base/start$q", "", "Starting $n", "$n started")
-    } else if c.state == "paused" {
-        act(mut b, "key", "Resume", "$base/unpause$q", "", "Resuming $n", "$n resumed")
-        act(mut b, "stop", "Stop", "$base/stop$q", "Stop $n?$risk", "Stopping $n", "$n stopped")
-    } else {
-        act(mut b, "", "Restart", "$base/restart$q", "Restart $n?", "Restarting $n", "$n restarted")
-        act(mut b, "", "Pause", "$base/pause$q", "Pause $n?$risk", "Pausing $n", "$n paused")
-        act(mut b, "stop", "Stop", "$base/stop$q", "Stop $n? It stays off until you start it.$risk", "Stopping $n", "$n stopped")
-    }
+    container_acts(mut b, env, c, updates, dock)
     b.raw_trusted("</div></div><dl class=\"note\">")
     fact(mut b, "Image", [c.image.clone()])
     fact(mut b, "Ports", f.ports)

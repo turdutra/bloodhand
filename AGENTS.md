@@ -32,6 +32,10 @@ Packages:
 - Goal: everything Dockhand's Stacks tab does.
 - Pages call Dockhand in parallel (`all { }`): only one branch may use `?`, because a failure cancels the others.
 - Actions run as background jobs, so a locked phone or a proxy time-out does not matter.
+- Common actions take one or two taps from the start page: the attention list, the Update button on a row, and the
+  panel behind the three dots (`stack_panel`, `container_panel`), which the server renders fresh.
+- A restart asks nothing but can be undone for 3 seconds; stop, delete, update and deploy ask first. Anything that would
+  stop Dockhand, Hawser or this app (`own_branch`) always asks, and "Update all" leaves those three out.
 
 ## Look
 - The logo is `assets/bloodhand-logo.png`. Home screen icon: the original on white. In the app: bone white on blood red.

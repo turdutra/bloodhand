@@ -19,7 +19,7 @@ async function open(p){const h=await(await fetch(B+p,{headers:{cookie:ck}})).tex
   w.addEventListener('unhandledrejection',e=>errs.push(p+' rej '+e.reason));
   w.localStorage.setItem('envs','{"1":"nas","2":"pi"}');w.eval(js);await sleep(350);
   return{w,d:w.document,$:s=>w.document.querySelector(s),yes(){w.document.querySelector('#ask').close('yes')},
-    snap(f){if(!S)return;let t=d.serialize().replace(/<link rel="stylesheet"[^>]*>/,'<style>'+css+'</style>').replace(/<script src[^>]*><\/script>/g,'').replaceAll('/icons/hand.png',hand).replace(/<link rel="(manifest|icon)"[^>]*>/g,'').replace(/calc\(100dvh - \d+px\)/g,'380px').replace('100vw - 32px','100% - 32px').replace(/\d+vh/g,'300px');fs.writeFileSync(S+'/shots/'+f+'.html',t)},
+    snap(f){if(!S)return;let t=d.serialize().replace(/<link rel="stylesheet"[^>]*>/,'<style>'+css+'</style>').replace(/<script src[^>]*><\/script>/g,'').replaceAll('/icons/hand.png',hand).replace(/<link rel="(manifest|icon)"[^>]*>/g,'').replace(/calc\(100dvh - \d+px\)/g,'380px').replace('100vw - 32px','100% - 32px').replace('85dvh','700px').replace(/\d+vh/g,'300px');fs.writeFileSync(S+'/shots/'+f+'.html',t)},
     done(){for(const k of Object.keys(w.sessionStorage))store[k]=w.sessionStorage.getItem(k);w.close()}}}
 const type=(x,s,v)=>{const e=x.$(s);e.value=v;e.dispatchEvent(new x.w.Event('input',{bubbles:true}))};
 const vis=x=>[...x.d.querySelectorAll('#live [data-find]')].filter(e=>!e.hidden).length;
@@ -50,4 +50,27 @@ x=await open('/c/jellyfin/log?env=1');ok('log',/request 1 handled/.test(x.$('#lo
 x=await open('/c/jellyfin/files?env=1&path=/');x.$('[data-kind=file]').click();await sleep(20);ok('asks a name',!x.$('#answer').hidden);x.done();
 x=await open('/s/books/delete?env=1');x.$('[data-also=volumes]').checked=true;x.$('[data-post]').click();await sleep(20);ok('says what is deleted, and where',/volumes are deleted too\. Environment: nas/.test(x.$('#ask p').textContent),x.$('#ask p').textContent);x.yes();await sleep(400);
 const calls=await(await fetch('http://127.0.0.1:18971/calls')).json();ok('delete options',/volumes=true&files=false/.test(calls.at(-1)[0]),calls.at(-1));x.done();
+// Quick actions: attention, panel, undo, several jobs at once, update all.
+const posts=async()=>(await(await fetch('http://127.0.0.1:18971/calls')).json()).map(c=>c[0]);
+const press=(x,s)=>{const b=x.$(s);if(!b){ok('there is '+s,false);return}b.click()};
+await fetch(B+'/do/c/jellyfin/start?env=1',{method:'POST',headers:{cookie:ck}});await sleep(500);x=await open('/?env=1');x.snap('attention');
+const bad=()=>[...x.d.querySelectorAll('#attention [data-bad]')].filter(e=>!e.hidden).map(e=>e.dataset.bad);
+ok('attention lists the broken ones',bad().some(b=>/^whisper Exited/.test(b))&&bad().some(b=>/^bookstack Unhealthy/.test(b)),bad().join());
+x.$('[data-bad^=bookstack] [data-hide]').click();ok('one can be hidden',!bad().some(b=>/^bookstack/.test(b))&&bad().length>0);
+type(x,'#q','zz');ok('attention steps aside for a search',x.$('#attention').hidden);type(x,'#q','');ok('and comes back',!x.$('#attention').hidden);
+press(x,'li[data-row="s/immich"] [data-panel]');ok('panel opens at once',x.$('#sheet').open);await sleep(300);x.snap('panel');
+ok('panel has the stack and its containers',/immich-server/.test(x.$('#panel').textContent)&&!!x.$('#panel [data-post*="/do/c/immich-postgres/restart"]')&&!!x.$('#panel a[href*="/c/immich-server/shell"]'),x.$('#sheet').textContent);
+let before=(await posts()).length;press(x,'#panel [data-post*="/do/s/immich/restart"]');await sleep(100);
+ok('panel closes and Undo is offered',!x.$('#sheet').open&&/Undo/.test(x.$('#toast').textContent),x.$('#toast').textContent);x.$('#toast button').click();await sleep(3300);
+ok('undone: nothing was sent',(await posts()).length===before&&x.$('#toast').hidden);
+press(x,'li[data-row="s/immich"] [data-panel]');await sleep(300);press(x,'#panel [data-post*="/do/s/immich/restart"]');await sleep(100);
+press(x,'li[data-row="s/jellyfin"] [data-panel]');await sleep(300);press(x,'#panel [data-post*="/do/s/jellyfin/restart"]');await sleep(300);
+ok('a second one starts the first without waiting',(await posts()).slice(before).some(p=>/stacks\/immich\/restart/.test(p)));ok('its row shows it',x.$('li[data-row="s/immich"]').classList.contains('busy'));
+await sleep(3300);ok('both were sent',(await posts()).slice(before).filter(p=>/\/restart/.test(p)).length===2,(await posts()).slice(before).join());await sleep(1500);ok('rows are free again',!x.$('.busy'));
+x.done();
+x=await open('/?env=1');press(x,'li[data-row="s/immich"] [data-panel]');await sleep(300);press(x,'#panel [data-post*="/do/s/immich/restart"]');await sleep(100);before=(await posts()).length;
+x.w.dispatchEvent(new x.w.Event('pagehide'));await sleep(500);ok('leaving the page does not lose it',(await posts()).slice(before).some(p=>/immich\/restart/.test(p)));await sleep(1000);x.done();
+x=await open('/?env=1');await fetch('http://127.0.0.1:18971/fresh-updates');x.done();x=await open('/?env=1');
+press(x,'#updates [data-post]');await sleep(30);ok('update all asks, by name',/audiobookshelf/.test(x.$('#ask p').textContent)&&/jellyfin/.test(x.$('#ask p').textContent),x.$('#ask p').textContent);x.yes();await sleep(1200);
+ok('update all is done and gone',!x.$('#updates'),x.$('#toast').textContent);ok('one batch',(await posts()).at(-1)==='/api/containers/batch-update?env=1',(await posts()).at(-1));x.done();
 ok('no script errors',!errs.length,errs.join('\n'));console.log(n+' script checks, exit '+(process.exitCode||0));app.kill();mock.kill();process.exit()})();

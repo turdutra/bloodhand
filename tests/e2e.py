@@ -115,6 +115,7 @@ try:
     ok("same address after the id changed", get("/c/jellyfin?env=1")[0] == 200)
     t0 = time.time(); s, t, _ = post("/do/s/immich/deploy?env=1"); ok("deploy answers at once", s == 202 and time.time() - t0 < 0.5)
     ok("second job on the same stack refused", post("/do/s/immich/stop?env=1")[0] == 409)
+    ok("nor one on a container in it", post("/do/c/immich-server/restart?env=1")[0] == 409)
     ok("pages work meanwhile", get("/")[0] == 200); time.sleep(1.5)
     ok("deployed", json.loads(get(f"/data/job/{json.loads(t)['id']}")[1])["phase"] == "done" and json.loads(calls()[-1][1])["pull"] is True)
     ids = [json.loads(post(f"/do/s/s{i}/restart?env=1")[1])["id"] for i in range(8)]; time.sleep(3.5)
@@ -122,6 +123,14 @@ try:
     ok("failure inside a 200", job("/do/s/broken/deploy?env=1") == ("failed", "compose file has an error"))
     ok("recreate and down", job("/do/s/immich/recreate?env=1") == done and "mode=recreate" in calls()[-1][0] and job("/do/s/immich/down?env=1") == done)
     ok("check", job("/do/check?env=1") == done)
+    # Quick actions
+    call("/fresh-updates", base=f"http://127.0.0.1:{MOCK}")
+    t = get("/")[1]; ok("start page: what is broken, and update all", 'data-bad="whisper Exited (137"' in t and "/do/c/whisper/start?env=1" in t and "/do/update-all?env=1" in t)
+    t = get("/panel/s/immich?env=1")[1]; ok("stack panel", "/do/s/immich/restart?env=1" in t and "/c/immich-server/shell?env=1" in t and "<html" not in t, t)
+    t = get("/panel/c/odd%20name%20%3Cb%3E%26?env=1"); ok("container panel escapes", t[0] == 200 and "<b>&" not in t[1] and "/do/c/odd%20name%20%3Cb%3E%26/restart?env=1" in t[1], t[1])
+    ok("no panel for strangers", call("/panel/s/immich?env=1")[0] == 303 and call("/do/update-all?env=1", "POST", b"")[0] == 401)
+    had = len(calls()); r = job("/do/update-all?env=1"); ok("update all is one batch", r == done and len(calls()) == had + 1 and len(json.loads(calls()[-1][1])["containerIds"]) == 2, (r, calls()[had:]))
+    ok("nothing left to update", post("/do/update-all?env=1")[0] == 502 and "update-all" not in get("/")[1])
     # Editing
     import html, re
     t = get("/s/immich/compose?env=1")[1]; hsh = re.search(r'name="hash" value="([^"]+)"', t)[1]

@@ -17,14 +17,14 @@ pub enum Work {
 @derive(Copy, Eq, Show)
 pub enum Phase { Waiting, Running, Done, Failed }
 
-pub struct Job { pub id: u64, pub env: str, pub work: Work, pub phase: Phase = Phase.Waiting, pub message: str = "" }
+/// `targets` is what it works on; two jobs on the same thing would get in each other's way.
+pub struct Job { pub id: u64, pub env: str, pub work: Work, pub targets: Vec<str>, pub phase: Phase = Phase.Waiting, pub message: str = "" }
 
 /// Every job of this run of the program; old finished ones are dropped.
 pub struct Jobs { priv next: u64 = 1, priv list: Vec<Job> = [] }
 
 pub fn Jobs.new() -> Jobs { Jobs {} }
 
-/// What a job works on; two jobs on the same thing would get in each other's way.
 priv fn targets(w: Work) -> Vec<str> {
     match w {
         .Container { name, .. } => ["c/$name"],
@@ -38,12 +38,14 @@ priv fn targets(w: Work) -> Vec<str> {
     }
 }
 
-/// The new job's number, or `.None` while another job works on the same thing.
-pub fn Jobs.add(mut j: Jobs, env: str, work: Work) -> Option<u64> {
+/// The new job's number, or `.None` while another job works on the same thing. `inside` names the containers of
+/// the stack that the job is about.
+pub fn Jobs.add(mut j: Jobs, env: str, work: Work, inside: Vec<str>) -> Option<u64> {
     let mine = targets(work)
+    for c in inside { mine.push("c/$c") }
     for old in j.list {
         if (old.phase is .Waiting || old.phase is .Running) && old.env == env {
-            for t in targets(old.work) { if mine.contains(t) { return .None } }
+            for t in old.targets { if mine.contains(t) { return .None } }
         }
     }
     let keep: Vec<Job> = []
@@ -52,7 +54,7 @@ pub fn Jobs.add(mut j: Jobs, env: str, work: Work) -> Option<u64> {
         if spare > 0 && (old.phase is .Done || old.phase is .Failed) { spare = spare - 1 } else { keep.push(old.clone()) }
     }
     let id = j.next
-    keep.push(Job { id, env: env.clone(), work: work.clone() })
+    keep.push(Job { id, env: env.clone(), work: work.clone(), targets: mine })
     j.list = keep
     j.next = id + 1
     .Some(id)

@@ -30,6 +30,12 @@ input:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible,
 form{display:grid;gap:12px}label{display:grid;gap:6px;color:var(--muted);font-size:15px}label input,label textarea{font-size:16px;color:var(--text)}
 .list{list-style:none;margin:8px 0 12px;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .list>li+li{border-top:1px solid var(--line)}
+.bar{display:flex;align-items:center}.bar>.row{flex:1;min-width:0}.bar>button{flex:none}
+.more{display:flex;align-items:center;justify-content:center;width:48px;padding:0;border:0;background:none;color:var(--muted)}.more svg{width:22px;height:22px;stroke-width:3}.more[data-hide] svg{stroke-width:2}
+button.tag{border:0;background:none;padding:0 6px;font-size:15px}span.tag{padding-right:6px}
+.busy .dot{animation:pulse 1s ease-in-out infinite alternate}@keyframes pulse{to{opacity:.25}}@media(prefers-reduced-motion:reduce){.busy .dot{animation:none;opacity:.4}}
+#attention .list{border-color:var(--bad)}.acts.small{margin:0;padding:0 14px 12px;gap:8px}.acts.small>*{min-height:44px;padding:0 12px;font-size:15px}
+#updates{justify-content:space-between;gap:12px;padding:10px 10px 10px 16px}
 .row{display:grid;grid-template-columns:12px 1fr auto;gap:12px;align-items:center;padding:11px 14px;min-height:64px}
 .row:active,.entry:active{background:var(--bg)}.row b{display:block;font-weight:600}.row small,.stat{color:var(--muted);font-size:14px}.stat:not(:empty)::before{content:" · "}
 .entry{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:50px;padding:10px 14px}.entry b{font-weight:500}.entry small{color:var(--muted);white-space:nowrap}
@@ -59,6 +65,8 @@ label textarea.screen{font-size:14px;line-height:1.5;color:var(--screen-text);ba
 #toast.bad{background:var(--bad);color:var(--bad-text)}
 dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);padding:20px;width:min(420px,calc(100vw - 32px));margin:auto auto calc(24px + env(safe-area-inset-bottom))}dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog p{margin:0;font-size:18px}dialog .acts{margin:6px 0 0}
+#sheet{width:100%;max-width:680px;margin:auto auto 0;border-radius:18px 18px 0 0;border-bottom:0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:85dvh;overflow:auto;overscroll-behavior:contain}#sheet h2{margin:0 0 12px;font-size:20px}#sheet .list{background:var(--bg);margin-bottom:0}#panel>.acts.small{padding:0}
+#toast button{min-height:44px;margin:-6px -6px -6px 14px;float:right;background:none;border-color:currentColor;color:inherit}
 .login{max-width:400px;padding:28px 20px 0}
 "##
 
@@ -77,9 +85,18 @@ const PLACE=(()=>{try{return JSON.parse(localStorage.getItem('envs')||'{}')[ENV]
 {const h=$('header .back');if(h&&PLACE){const p=document.createElement('p');p.className='quiet';p.textContent='Environment: '+PLACE;$('main').prepend(p)}}
 document.addEventListener('submit',e=>{if(e.target.matches('form[action="/logout"]'))try{sessionStorage.clear()}catch(e){}});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-let hush,watching=0,dirty=false;
-function say(text,bad,stay){const t=$('#toast');if(!t)return;clearTimeout(hush);t.textContent=text;t.classList.toggle('bad',!!bad);t.hidden=false;if(!stay)hush=setTimeout(()=>{t.hidden=true},bad?15000:3500)}
-{const t=$('#toast');if(t)t.addEventListener('click',()=>{t.hidden=true})}
+let hush,dirty=false,pending=null,calm=0,failed=0;// calm, failed: until when a message, or a failure, stays in sight
+// A failure is never pushed away by the good news of another job.
+function say(text,bad,stay){const t=$('#toast'),now=Date.now();if(!t||!bad&&now<failed)return;
+  if(bad&&now<failed)text=t.textContent+'\n'+text;clearTimeout(hush);t.textContent=text;t.classList.toggle('bad',!!bad);t.hidden=false;
+  if(!stay){const ms=bad?15000:3500;calm=now+ms;if(bad)failed=calm;hush=setTimeout(()=>{t.hidden=true;progress()},ms)}}
+{const t=$('#toast');if(t)t.addEventListener('click',()=>{if(pending)return;t.hidden=true;calm=failed=0})}
+// Gives true after three seconds, or false when Undo was pressed. Leaving the page does it at once.
+function soon(text,path){if(pending)pending.go(true);return new Promise(done=>{const t=$('#toast'),b=document.createElement('button');
+  failed=0;say(text);clearTimeout(hush);b.type='button';b.textContent='Undo';t.prepend(b);
+  const me={path,go(yes){clearTimeout(me.timer);pending=null;calm=0;t.hidden=true;done(yes)}};me.timer=setTimeout(()=>me.go(true),3000);pending=me;
+  b.addEventListener('click',e=>{e.stopPropagation();me.go(false)})})}
+addEventListener('pagehide',()=>{if(pending){const p=pending.path;pending.go(false);fetch(p,{method:'POST',credentials:'same-origin',keepalive:true}).catch(()=>{})}});
 // Asks in the page. With `value` it also asks for a text and gives that back.
 function ask(text,label,value){return new Promise(done=>{const d=$('#ask'),i=$('#answer');$('p',d).textContent=text;$('[value=yes]',d).textContent=label;
   i.hidden=value===undefined;i.value=value||'';d.returnValue='';d.onclose=()=>done(d.returnValue==='yes'?(value===undefined||i.value.trim()):false);d.showModal();if(value!==undefined)i.focus();else $('[value=yes]',d).focus()})}
@@ -102,14 +119,20 @@ async function refresh(){const live=$('#live');if(!live)return;let r;
   seen=next.innerHTML;live.replaceWith(document.adoptNode(next));filter();showStats();lock()}
 
 // ---- search and filters on the start page ----
-const q=$('#q'),FK='filter:'+ENV;let shown='all';
+const q=$('#q'),FK='filter:'+ENV,AK='hidden:'+ENV;let shown='all';
+// What needs attention can be hidden; it comes back when it breaks again, or in another way.
+function attention(){const box=$('#attention'),rows=$$('#attention [data-bad]'),now=rows.map(r=>r.dataset.bad);let off=[];
+  try{off=JSON.parse(localStorage.getItem(AK)||'[]').filter(x=>now.includes(x));localStorage.setItem(AK,JSON.stringify(off))}catch(e){}
+  rows.forEach(r=>{r.hidden=off.includes(r.dataset.bad)});if(box)box.hidden=shown!=='all'||!!q.value.trim()||rows.every(r=>r.hidden)}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-hide]');if(!b)return;
+  try{localStorage.setItem(AK,JSON.stringify([...JSON.parse(localStorage.getItem(AK)||'[]'),b.closest('[data-bad]').dataset.bad]))}catch(x){}attention()});
 function filter(){if(!q)return;const w=q.value.trim().toLowerCase();let n=0;
   $$('#live [data-find]').forEach(li=>{const hit=li.dataset.find.toLowerCase().includes(w)&&li.dataset.marks.split(' ').includes(shown);li.hidden=!hit;if(hit)n++});
-  $$('#live h2').forEach(h=>{h.hidden=!$('li:not([hidden])',h.nextElementSibling);h.nextElementSibling.hidden=h.hidden});
+  $$('#live>h2').forEach(h=>{h.hidden=!$('li:not([hidden])',h.nextElementSibling);h.nextElementSibling.hidden=h.hidden});
   $$('#filters button').forEach(b=>{const m=b.dataset.show;b.setAttribute('aria-pressed',m===shown);
     if(b.dataset.label===undefined)b.dataset.label=b.textContent;
     const c=$$('#live [data-marks]').filter(li=>li.dataset.marks.split(' ').includes(m)).length;b.textContent=b.dataset.label+' '+c});
-  $('#none').hidden=n>0;keep.set(FK,[q.value,shown])}
+  $('#none').hidden=n>0;attention();const u=$('#updates');if(u)u.hidden=!!w||!['all','update'].includes(shown);keep.set(FK,[q.value,shown])}
 if(q){const f=keep.get(FK);if(f){q.value=f[0];if($$('#filters button').some(b=>b.dataset.show===f[1]))shown=f[1]}
   q.addEventListener('input',filter);$('#filters').addEventListener('click',e=>{const b=e.target.closest('button');if(b){shown=b.dataset.show;filter()}});filter()}
 document.addEventListener('click',e=>{const m=$('.menu[open]');if(m&&(!m.contains(e.target)||e.target.closest('.menu button')))m.open=false});
@@ -118,21 +141,35 @@ document.addEventListener('click',e=>{const m=$('.menu[open]');if(m&&(!m.contain
   b.addEventListener('click',()=>{const light=root.dataset.theme!=='light';if(light)root.dataset.theme='light';else delete root.dataset.theme;try{localStorage.setItem('theme',light?'light':'dark')}catch(e){}name()})}}
 
 // ---- background jobs ----
-function lock(){$$('button[data-post]').forEach(b=>{b.disabled=watching>0})}
-async function follow(job){watching++;lock();const t0=job.t0;let lost=0;
-  for(;;){const s=Math.round((Date.now()-t0)/1000);say(job.doing+(s>4?' ('+(s<60?s+' s':Math.floor(s/60)+' min '+s%60+' s')+')':''),false,true);
-    let j;try{j=await call('/data/job/'+job.id);lost=0}catch(e){if(e.status===404){keep.set('job',null);say(e.message,true);break}if(++lost>200)break;await wait(2000);continue}
-    if(j.phase==='done'||j.phase==='failed'){keep.set('job',null);
-      if(j.phase==='failed')say(j.message,true);else{say(job.done);if(job.then){location.href=job.then;return}}
-      break}
-    await wait(s<5?500:1500)}
-  watching--;lock();refresh()}
-async function start(path,o){try{const r=await call(path,'POST');const job={id:r.id,doing:o.doing,done:o.done,then:o.then,t0:Date.now()};keep.set('job',job);follow(job)}catch(e){say(e.message,true)}}
-{const job=keep.get('job');if(job&&$('#toast'))follow(job)}
-document.addEventListener('click',async e=>{const b=e.target.closest('button[data-post]');if(!b||watching)return;
-  const d={...b.dataset};let path=d.post;
+// Several run side by side. Each is known by what it works on: "s/NAME", "c/NAME", "check" or "update-all".
+const jobs=new Map(),subject=path=>path.split('?')[0].replace('/do/','').split('/').slice(0,2).join('/');
+function lock(){const busy=new Set([...jobs.values()].filter(j=>j.env===ENV).map(j=>j.on));
+  $$('button[data-post]').forEach(b=>{b.disabled=busy.has(subject(b.dataset.post))});$$('[data-row]').forEach(r=>r.classList.toggle('busy',busy.has(r.dataset.row)))}
+function progress(){if(!jobs.size||pending||Date.now()<calm)return;const l=[...jobs.values()],s=Math.round((Date.now()-l[0].t0)/1000);
+  say(l.length>1?l.length+' running: '+l.map(j=>j.doing).join(', '):l[0].doing+(s>4?' ('+(s<60?s+' s':Math.floor(s/60)+' min '+s%60+' s')+')':''),false,true)}
+async function follow(job){const store=()=>keep.set('jobs',jobs.size?[...jobs.values()]:null),over=()=>{jobs.delete(job.id);store()};jobs.set(job.id,job);store();lock();let lost=0;
+  for(;;){progress();let j;
+    try{j=await call('/data/job/'+job.id);lost=0}catch(e){if(e.status===404||++lost>200){over();say(e.message,true);break}await wait(2000);continue}
+    if(j.phase==='failed'){over();say(jobs.size||Date.now()<failed?job.doing+': '+j.message:j.message,true);break}
+    if(j.phase==='done'){over();say(job.done);if(job.then){location.href=job.then;return}break}
+    await wait(Date.now()-job.t0<5000?500:1500)}
+  lock();refresh()}
+async function start(path,o){try{const r=await call(path,'POST');calm=0;follow({id:r.id,env:ENV,on:subject(path),doing:o.doing,done:o.done,then:o.then,t0:Date.now()})}catch(e){say(e.message,true)}}
+{const l=keep.get('jobs');if(l&&$('#toast'))l.forEach(follow)}
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-post]');if(!b)return;
+  const d={...b.dataset},label=b.textContent;let path=d.post;if(b.closest('#sheet'))$('#sheet').close();
   const also=$$('input[data-also]').filter(i=>i.checked).map(i=>i.dataset.also);also.forEach(a=>{path+='&'+a+'=1'});
-  if(d.ask&&!await ask(d.ask+(also.length?' Its '+also.join(' and ')+' are deleted too.':'')+(PLACE?' Environment: '+PLACE+'.':''),b.textContent))return;start(path,d)});
+  if(d.ask&&!await ask(d.ask+(also.length?' Its '+also.join(' and ')+' are deleted too.':'')+(PLACE?' Environment: '+PLACE+'.':''),label))return;
+  if(d.undo!==undefined&&!await soon(d.doing,path))return;
+  start(path,d)});
+
+// ---- quick actions, over the page ----
+{const sheet=$('#sheet');let newest=0;document.addEventListener('click',async e=>{if(sheet&&e.target===sheet){sheet.close();return}
+  const b=e.target.closest('button[data-panel]');if(!b)return;const mine=++newest;sheet.textContent='Loading';sheet.showModal();
+  try{const r=await fetch(b.dataset.panel,{credentials:'same-origin'});if(r.redirected&&new URL(r.url).pathname==='/login'){location.href='/login';return}
+    const p=$('#panel',new DOMParser().parseFromString(await r.text(),'text/html'));if(mine!==newest)return;
+    if(!p)throw Error();sheet.replaceChildren(document.adoptNode(p));lock()}
+  catch(x){if(mine===newest)sheet.textContent='The actions could not be loaded. Tap outside to close.'}})}
 
 // ---- forms ----
 document.addEventListener('input',e=>{if(e.target.closest('form[data-deploy]')||e.target.matches('form[data-save] textarea'))dirty=true});

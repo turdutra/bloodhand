@@ -49,20 +49,47 @@ test "updates: ready and held back" {
     assert ready == ["a"] && held == 1
 }
 
+test "a job on a stack holds its containers too" {
+    let j = Jobs.new()
+    assert j.add("1", Work.Stack { name: "web", action: .Restart }, ["app", "db"]) == .Some(1)
+    assert j.add("1", Work.Container { name: "db", action: .Restart }, []) is .None
+    assert j.add("1", Work.Container { name: "other", action: .Restart }, []) == .Some(2)
+    assert j.add("1", Work.Deploy { name: "shop" }, ["other"]) is .None
+}
+
+test "what counts as trouble" {
+    for (state, status, want) in [("running", "Up 2 days", ""), ("running", "Up 2 days (unhealthy)", "Unhealthy"), ("restarting", "Restarting (1) 5 seconds ago", "Restarting"),
+        ("exited", "Exited (0) 2 days ago", ""), ("exited", "Exited (143) 2 days ago", ""), ("exited", "Exited (1) 2 days ago", "Exited (1"), ("exited", "Exited (137) 2 days ago", "Exited (137"),
+        ("created", "Created", ""), ("dead", "Dead", "Dead")] {
+        assert trouble(one("a", state, status)) == want
+    }
+}
+
+test "update all leaves out what the update runs through" {
+    let cs: Vec<dockhand.Container> = []
+    for (name, image) in [("web", "nginx"), ("hawser", "ghcr.io/finsys/hawser:latest"), ("ix-dockhand-1", "fnsys/dockhand:v1"), ("bloodhand", "ghcr.io/turdutra/bloodhand:latest"), ("db", "postgres")] {
+        let c = one(name, "running", "")
+        c.image = image.clone()
+        cs.push(c)
+    }
+    let us = [dockhand.Update { id: c.id.clone(), name: c.name.clone(), image: "" } for c in cs]
+    assert updates_for_all(cs, us, "") == ["web", "db"]
+}
+
 test "jobs: one at a time per stack, results are kept" {
     let j = Jobs.new()
-    assert j.add("1", Work.Deploy { name: "web" }) == .Some(1)
-    assert j.add("1", Work.Stack { name: "web", action: .Stop }) is .None
-    assert j.add("2", Work.Deploy { name: "web" }) == .Some(2)
+    assert j.add("1", Work.Deploy { name: "web" }, []) == .Some(1)
+    assert j.add("1", Work.Stack { name: "web", action: .Stop }, []) is .None
+    assert j.add("2", Work.Deploy { name: "web" }, []) == .Some(2)
     let first = j.take()
     let .Some(job) = first else { assert false; return }
     assert job.id == 1
     j.finish(1, "no space left")
     assert j.state(1) == .Some((Phase.Failed, "no space left"))
-    assert j.add("1", Work.Deploy { name: "web" }) == .Some(3)
+    assert j.add("1", Work.Deploy { name: "web" }, []) == .Some(3)
     assert j.state(9) is .None
-    assert j.add("1", Work.Update { names: ["db", "app"] }) == .Some(4)
-    assert j.add("1", Work.Container { name: "app", action: .Stop }) is .None
+    assert j.add("1", Work.Update { names: ["db", "app"] }, []) == .Some(4)
+    assert j.add("1", Work.Container { name: "app", action: .Stop }, []) is .None
 }
 
 test "paths that mean the whole file system" {

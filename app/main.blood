@@ -27,6 +27,8 @@ priv const SHELL: u32 = 32
 priv const FILES: u32 = 33
 priv const FILE: u32 = 34
 priv const INSPECT: u32 = 35
+priv const STACK_PANEL: u32 = 36
+priv const CONTAINER_PANEL: u32 = 37
 /// From here on replies are data for the script, not pages.
 priv const DATA: u32 = 40
 priv const LOG: u32 = 40
@@ -35,6 +37,7 @@ priv const JOB: u32 = 42
 priv const DO_CONTAINER: u32 = 50
 priv const DO_STACK: u32 = 51
 priv const DO_CHECK: u32 = 52
+priv const DO_UPDATE_ALL: u32 = 53
 priv const SAVE_STACK: u32 = 60
 priv const SAVE_NEW: u32 = 61
 priv const SAVE_ADOPT: u32 = 62
@@ -47,11 +50,11 @@ priv fn routes() -> Vec<webapp.Route> {
     for (path, id) in [("/login", LOGIN_PAGE), ("/app.css", STYLE), ("/app.js", SCRIPT), ("/theme.js", THEME), ("/manifest.webmanifest", MANIFEST), ("/sw.js", WORKER), ("/icons/{file}", ICON),
         ("/", HOME), ("/new", NEW), ("/adopt", ADOPT), ("/s/{name}", STACK), ("/s/{name}/log", STACK_LOG), ("/s/{name}/compose", STACK_COMPOSE), ("/s/{name}/env", STACK_ENV),
         ("/s/{name}/deploys", DEPLOYS), ("/s/{name}/deploys/{run}", DEPLOY_LOG), ("/s/{name}/delete", STACK_DELETE),
-        ("/c/{name}", CONTAINER), ("/c/{name}/log", CONTAINER_LOG), ("/c/{name}/shell", SHELL), ("/c/{name}/files", FILES), ("/c/{name}/file", FILE), ("/c/{name}/inspect", INSPECT),
+        ("/c/{name}", CONTAINER), ("/c/{name}/log", CONTAINER_LOG), ("/c/{name}/shell", SHELL), ("/c/{name}/files", FILES), ("/c/{name}/file", FILE), ("/c/{name}/inspect", INSPECT), ("/panel/s/{name}", STACK_PANEL), ("/panel/c/{name}", CONTAINER_PANEL),
         ("/data/log/{name}", LOG), ("/data/stats", STATS), ("/data/job/{id}", JOB)] {
         out.push(webapp.Route { method: .Get, path: path.clone(), id })
     }
-    for (path, id) in [("/login", LOGIN), ("/logout", LOGOUT), ("/do/c/{name}/{action}", DO_CONTAINER), ("/do/s/{name}/{action}", DO_STACK), ("/do/check", DO_CHECK),
+    for (path, id) in [("/login", LOGIN), ("/logout", LOGOUT), ("/do/c/{name}/{action}", DO_CONTAINER), ("/do/s/{name}/{action}", DO_STACK), ("/do/check", DO_CHECK), ("/do/update-all", DO_UPDATE_ALL),
         ("/save/s/{name}/{what}", SAVE_STACK), ("/save/new", SAVE_NEW), ("/save/adopt", SAVE_ADOPT), ("/save/c/{name}/{what}", SAVE_CONTAINER), ("/check/{name}", CHECK_COMPOSE), ("/run/{name}", RUN)] {
         out.push(webapp.Route { method: .Post, path: path.clone(), id, max_body: if id < DATA { 4_096 } else { 1_048_576 } })
     }
@@ -179,8 +182,9 @@ priv fn home(d: dockhand.Config, wanted: str, usual: str) -> http.Response needs
     let list = stacks?
     let inside: Vec<str> = []
     for s in list { for c in s.containers { inside.push(c.id.clone()) } }
-    let loose = [c.clone() for c in all_of_them? if !inside.contains(c.id)]
-    let r = page(home_page(Home { place: p, stacks: list, loose, updates, tags, tagged }))
+    let every = all_of_them?
+    let loose = [c.clone() for c in every if !inside.contains(c.id)]
+    let r = page(home_page(Home { place: p, stacks: list, loose, every, dock: dock_name(d), updates, tags, tagged }))
     if !wanted.is_empty() || env == usual { return r }
     r.with_header("Set-Cookie", "bloodhand_env=${esc(env)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")
 }
@@ -210,6 +214,11 @@ priv fn ask_delete(d: dockhand.Config, env: str, name: str) -> http.Response nee
     page(delete_page(env, name, p, own))
 }
 
+priv fn panel(d: dockhand.Config, env: str, name: str) -> http.Response needs { http.Client, std.tasks.Tasks } fails { dockhand.Error } {
+    let (s, updates) = all { stack(d, env, name)?, updates_or_none(d, env) }
+    page(stack_panel(env, s, updates, dock_name(d)))
+}
+
 /// An absolute path inside a container.
 priv fn clean_path(p: str) -> str { if p.starts_with("/") { p.clone() } else { "/$p" } }
 
@@ -237,6 +246,7 @@ priv fn show(d: dockhand.Config, route: u32, req: http.Request) -> http.Response
         for t in tagged { if t.0 == name { mine = t.1.clone() } }
         return page(stack_page(env, s, updates, tags, mine, dock_name(d)))
     }
+    if route == STACK_PANEL { return panel(d, env, name)? }
     if route == STACK_LOG { return page(stack_log_page(env, stack(d, env, name)?, webapp.query(req, "c"))) }
     if route == STACK_COMPOSE { return page(stack_file_page(env, name, .Compose, dockhand.stack_file(d, env, name, .Compose)?)) }
     if route == STACK_ENV { return page(stack_file_page(env, name, .Env, dockhand.stack_file(d, env, name, .Env)?)) }
@@ -268,6 +278,7 @@ priv fn show(d: dockhand.Config, route: u32, req: http.Request) -> http.Response
         let path = clean_path(webapp.query(req, "path"))
         return page(file_page(env, name, path, dockhand.read_file(d, env, c.id, path)?))
     }
+    if route == CONTAINER_PANEL { return page(container_panel(env, c, updates_or_none(d, env), dock_name(d))) }
     if route == CONTAINER_LOG { return page(container_log_page(env, name, c.id, home)) }
     if route == SHELL { return page(shell_page(env, name, home)) }
     let path = clean_path(webapp.query(req, "path"))
@@ -277,6 +288,11 @@ priv fn show(d: dockhand.Config, route: u32, req: http.Request) -> http.Response
 /// The background change a request asks for, or `.None` when it is not on the list.
 priv fn work_for(d: dockhand.Config, env: str, route: u32, req: http.Request) -> Option<Work> needs { http.Client } fails { dockhand.Error } {
     if route == DO_CHECK { return .Some(Work.CheckUpdates) }
+    if route == DO_UPDATE_ALL {
+        let names = updates_for_all(dockhand.containers(d, env)?, dockhand.pending_updates(d, env)?, dock_name(d))
+        if names.is_empty() { fail dockhand.Error.Refused { status: 409, message: "No update is waiting." } }
+        return .Some(Work.Update { names })
+    }
     let name = webapp.param(req, 0)
     let action = webapp.param(req, 1)
     if route == DO_CONTAINER {
@@ -295,6 +311,13 @@ priv fn work_for(d: dockhand.Config, env: str, route: u32, req: http.Request) ->
     if action == "delete" { return .Some(Work.Delete { name, volumes: webapp.query(req, "volumes") == "1", files: webapp.query(req, "files") == "1" }) }
     let a = dockhand.StackAction.parse(action)
     if a is .Some(x) { .Some(Work.Stack { name, action: x }) } else { .None }
+}
+
+/// The containers of the stack a request is about, so that no job on one of them runs at the same time.
+priv fn inside_of(d: dockhand.Config, env: str, route: u32, name: str) -> Vec<str> needs { http.Client } {
+    if route != DO_STACK { return [] }
+    let s = try stack(d, env, name)
+    match s { .Ok(x) => [c.name.clone() for c in x.containers], .Err(_) => [] }
 }
 
 /// Separates a command's output from the directory it ended in. Different every time, so that output cannot
@@ -410,10 +433,11 @@ priv fn respond(s: Settings, guesses: std.sync.Shared<std.sync.Mutex<webauth.Thr
     if route == JOB { return job_reply(jobs, webapp.param(req, 0)) }
     let env = webapp.query(req, "env")
     if route >= DO_CONTAINER && env.is_empty() { return webapp.error(400, "No environment given.") }
-    if route >= DO_CONTAINER && route <= DO_CHECK {
+    if route >= DO_CONTAINER && route <= DO_UPDATE_ALL {
         let work = try { work_for(s.dock, env, route, req)? } catch { e => return webapp.error(502, e.describe()) }
         let .Some(w) = work else { return webapp.error(404, "Not Found") }
-        let id = std.sync.Shared.with_mutex(jobs) { mut j => j.add(env, w) }
+        let inside = inside_of(s.dock, env, route, webapp.param(req, 0))
+        let id = std.sync.Shared.with_mutex(jobs) { mut j => j.add(env, w, inside) }
         let .Some(n) = id else { return webapp.error(409, "Something is already running there. Wait for it to finish.") }
         std.sync.Shared.with(bell) { (b: std.sync.Channel<u64>) -> () => { let _ = b.try_send(n) } }
         return http.Response.json(202, Accepted { id: n })

@@ -35,6 +35,7 @@ class H(BaseHTTPRequestHandler):
         u = urlsplit(self.path); q = parse_qs(u.query); one = lambda k: q.get(k, [""])[0]; p = u.path
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         if p == "/calls": return self.out(200, CALLS)
+        if p == "/fresh-updates": UPDATES.update({"jellyfin", "audiobookshelf"}); return self.out(200, {})
         if p == "/break": BROKEN.clear(); BROKEN.update(q.get("p", [])); return self.out(200, {})
         if p in BROKEN: return self.out(500, {"error": "database is locked"})
         if self.headers.get("Authorization") != f"Bearer {TOKEN}": return self.out(401, {"error": "Unauthorized"})
