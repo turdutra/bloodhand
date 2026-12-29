@@ -59,3 +59,5 @@ Packages:
 
 ## Deployment
 A Dockhand stack. See `compose.example.yml`.
+
+Before changing dependencies, containers, CI or secrets, read "Dependency security" and "App safety" in `~/projects/apps/AGENTS.md`.
